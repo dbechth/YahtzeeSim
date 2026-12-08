@@ -1,3 +1,5 @@
+using YahtzeeSim.Engine;
+
 namespace YahtzeeSim.Analysis.Solver;
 
 /// <summary>How a strategy values putting the dice in a box.</summary>
@@ -70,12 +72,17 @@ public sealed class SheetEvaluator(CardSolver solver, DiceTables tables)
 
         var cells = turn.CellValues;
         int stride = cards * Categories;
+        bool bonusEligible = cards == YahtzeeGameEngine.GameCount
+            && board.All(p => p.IsFilled((int)ScoreCategory.Yahtzee));
         for (int r = 0; r < Tables.RollCount; r++)
         {
             double best = double.NegativeInfinity;
             int choice = -1;
             int pointsRow = r * Categories;
             int cellRow = r * stride;
+            int yahtzeeBonus = bonusEligible && Tables.RollCounts[r].Any(count => count == 5)
+                ? GameCardState.YahtzeeBonusValue
+                : 0;
             for (int card = 0; card < cards; card++)
             {
                 var position = board[card];
@@ -91,6 +98,7 @@ public sealed class SheetEvaluator(CardSolver solver, DiceTables tables)
                     double v = c < 6
                         ? upperAdd[(card * 6 + c) * 6 + points / (c + 1)]
                         : points + lowerAdd[card * Categories + c];
+                    v += yahtzeeBonus;
                     cells[cellRow + card * Categories + c] = v;
                     if (v > best + 1e-12)
                     {

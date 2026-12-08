@@ -52,7 +52,7 @@ public sealed class YahtzeeGameEngine
     /// </summary>
     public bool IsJokerRoll => IsJokerActive(Cards[0]);
 
-    /// <summary>True when a Full Sheet Yahtzee may be scored in any open box for 50 plus the 100-point bonus.</summary>
+    /// <summary>True when a Full Sheet Yahtzee uses the chosen category's normal score plus the 100-point bonus.</summary>
     public bool IsFullSheetYahtzeeBonusRoll =>
         FullSheetYahtzeeBonusEnabled
         && Mode == GameMode.FullSheet
@@ -138,11 +138,6 @@ public sealed class YahtzeeGameEngine
         if (card.Scores[category].IsFilled)
         {
             return PickStatus.Unavailable;
-        }
-
-        if (IsFullSheetYahtzeeBonusRoll)
-        {
-            return PickStatus.Valid;
         }
 
         var diceValues = GetDiceValues();
@@ -300,11 +295,9 @@ public sealed class YahtzeeGameEngine
         int score = 0;
         if (!scratch)
         {
-            score = isFullSheetBonus
-                ? 50
-                : isJoker
-                    ? ScoreRules.EvaluateJokerCategory(category, diceValues).Score
-                    : ScoreRules.EvaluateCategory(category, diceValues).Score;
+            score = isJoker
+                ? ScoreRules.EvaluateJokerCategory(category, diceValues).Score
+                : ScoreRules.EvaluateCategory(category, diceValues).Score;
         }
 
         cell.Value = score;

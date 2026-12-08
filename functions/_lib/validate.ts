@@ -3,11 +3,13 @@ export type Period = "all" | "week";
 
 // Per card: upper 105 + 35 bonus, lower 235 (30+30+25+30+40+50+30) = 375.
 // Single mode may add a 100-point Yahtzee bonus up to 12 times.
-// Full Sheet can award 72 extra Yahtzees as 50 in the box plus a 100-point bonus.
+// Full Sheet can award 72 extra Yahtzees after all six Yahtzee boxes are 50.
+// Five-of-a-kind scores normally in the chosen category; full house and straights may be scratched.
 const MAX_CARD = 375;
+const MAX_FULL_SHEET_BONUS_RULE_CARD = 105 + 35 + 30 + 30 + 50 + 30;
 export const MAX_SCORE: Record<GameMode, number> = {
   Single: MAX_CARD + 12 * 100,
-  FullSheet: 6 * 6 * 50 + 7 * 6 * 50 + 6 * 35 + 72 * 100,
+  FullSheet: 6 * MAX_FULL_SHEET_BONUS_RULE_CARD + 72 * 100,
 };
 
 export const MAX_SCORES_PER_HOUR = 20;

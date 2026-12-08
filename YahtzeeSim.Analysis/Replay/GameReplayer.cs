@@ -215,23 +215,13 @@ public static class GameReplayer
                     bool extraYahtzee = a.YahtzeeBonus;
                     bool allYahtzeesScored = Enumerable.Range(0, Cards)
                         .All(c => cardScores[c][(int)ScoreCategory.Yahtzee] == 50);
-                    int points;
-                    bool valid;
-                    if (extraYahtzee)
+                    if (extraYahtzee
+                        && (!allYahtzeesScored || !ScoreRules.IsFiveOfAKind(dice!)))
                     {
-                        if (scratch || !allYahtzeesScored || !ScoreRules.IsFiveOfAKind(dice!))
-                        {
-                            Fail(a, "Yahtzee bonus is not available for this roll and board");
-                        }
-
-                        valid = true;
-                        points = 50;
-                    }
-                    else
-                    {
-                        (valid, points) = ScoreRules.EvaluateCategory(category, dice!);
+                        Fail(a, "Yahtzee bonus is not available for this roll and board");
                     }
 
+                    var (valid, points) = ScoreRules.EvaluateCategory(category, dice!);
                     if (scratch == valid || (scratch ? 0 : points) != a.Points)
                     {
                         Fail(a, $"{a.Action} of {category} for {a.Points} points does not match the dice {a.Dice}");

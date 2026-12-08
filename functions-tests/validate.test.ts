@@ -102,10 +102,10 @@ describe("validateScoreSubmission", () => {
 
   it("includes all possible Yahtzee bonuses in the score ceilings", () => {
     expect(MAX_SCORE.Single).toBe(1575);
-    expect(MAX_SCORE.FullSheet).toBe(11310);
+    expect(MAX_SCORE.FullSheet).toBe(8880);
     expect(validateScoreSubmission({ gameId, mode: "Single", total: 1576 }).ok).toBe(false);
     expect(validateScoreSubmission({ gameId, mode: "FullSheet", total: 2251 }).ok).toBe(true);
-    expect(validateScoreSubmission({ gameId, mode: "FullSheet", total: 11311 }).ok).toBe(false);
+    expect(validateScoreSubmission({ gameId, mode: "FullSheet", total: 8881 }).ok).toBe(false);
   });
 
   it.each([

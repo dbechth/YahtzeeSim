@@ -155,8 +155,10 @@ public class ReplayTests
 
         var replayed = GameReplayer.Replay(score, actions);
 
-        Assert.Equal(1, replayed.CardYahtzeeBonuses[2]);
-        Assert.Equal(50, replayed.CardScores[2][(int)ScoreCategory.FullHouse]);
+        Assert.Equal(2, replayed.CardYahtzeeBonuses[2]);
+        Assert.Equal(5, replayed.CardScores[2][(int)ScoreCategory.Chance]);
+        Assert.Equal(0, replayed.CardScores[2][(int)ScoreCategory.FullHouse]);
+        Assert.True(replayed.Turns.Single(t => t.Box?.Card == 2 && t.Box.Category == ScoreCategory.FullHouse).Box!.Scratch);
         Assert.Equal(score.Total, replayed.Total);
     }
 
@@ -197,6 +199,7 @@ public class ReplayTests
         }
 
         AddScore(2, ScoreCategory.FullHouse, [2, 2, 2, 2, 2], useBonus);
+        AddScore(2, ScoreCategory.Chance, [1, 1, 1, 1, 1], useBonus);
 
         for (int card = 0; card < scores.Length; card++)
         {
@@ -215,7 +218,7 @@ public class ReplayTests
             int upper = card.Take(6).Sum(value => value!.Value);
             return subtotal
                 + (upper >= GameCardState.UpperBonusThreshold ? GameCardState.UpperBonusValue : 0)
-                + (useBonus && cardIndex == 2 ? GameCardState.YahtzeeBonusValue : 0);
+                + (useBonus && cardIndex == 2 ? 2 * GameCardState.YahtzeeBonusValue : 0);
         }).ToArray();
         var score = new ScoreRow(1, "Replay", "replay-user", gameId, "FullSheet", totals.Sum(), 2_000_000);
         return (score, actions);
@@ -225,17 +228,7 @@ public class ReplayTests
             turn++;
             AddAction("Roll", null, null, null, false, dice);
 
-            int points;
-            bool valid;
-            if (bonus)
-            {
-                points = 50;
-                valid = true;
-            }
-            else
-            {
-                (valid, points) = ScoreRules.EvaluateCategory(category, dice);
-            }
+            var (valid, points) = ScoreRules.EvaluateCategory(category, dice);
 
             string action = valid ? "Score" : "Scratch";
             int recordedPoints = valid ? points : 0;

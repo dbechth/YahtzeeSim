@@ -1,4 +1,5 @@
 using YahtzeeSim.Analysis.Solver;
+using YahtzeeSim.Engine;
 
 namespace YahtzeeSim.Analysis.Tests;
 
@@ -93,6 +94,23 @@ public class SolverTests
         var summary = new BotSimulator(TestData.Evaluator).Run(PlacementScoring.CardValues, 2000, 7, cards: 1);
         double standardError = summary.StandardDeviation / Math.Sqrt(summary.Games);
         Assert.InRange(summary.Mean, TestData.Solver.StartValue - 4 * standardError, TestData.Solver.StartValue + 4 * standardError);
+    }
+
+    [Fact]
+    public void ExtraFullSheetYahtzeeAddsBonusToNormalCategoryValue()
+    {
+        var board = Enumerable.Range(0, YahtzeeGameEngine.GameCount)
+            .Select(_ => new CardPosition(1 << (int)ScoreCategory.Yahtzee, 0))
+            .ToArray();
+        var turn = TestData.Evaluator.Evaluate(board, PlacementScoring.CardValues);
+        int roll = Tables.RollIndex([1, 1, 1, 1, 1]);
+        var after = board[2].After((int)ScoreCategory.Aces, 5);
+
+        double expected = 5
+            + TestData.Solver.Value(after)
+            - TestData.Solver.Value(board[2])
+            + GameCardState.YahtzeeBonusValue;
+        Assert.Equal(expected, turn.CellValue(roll, 2, (int)ScoreCategory.Aces), 8);
     }
 
     [Fact]

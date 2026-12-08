@@ -211,25 +211,45 @@ public class YahtzeeBonusAndJokerTests
         Assert.Equal(0, engine.Cards[0].YahtzeeBonusCount);
     }
 
-    [Fact]
-    public void FullSheet_ExtraYahtzeeAfterAllSixWereScored_ScoresFiftyAnywhereWithBonus()
+    [Theory]
+    [InlineData(ScoreCategory.Aces)]
+    [InlineData(ScoreCategory.ThreeOfAKind)]
+    [InlineData(ScoreCategory.FourOfAKind)]
+    [InlineData(ScoreCategory.Chance)]
+    public void FullSheet_ExtraYahtzeeAfterAllSixWereScored_UsesNormalValidScoreAndBonus(ScoreCategory category)
     {
         var engine = FullSheetWithAllYahtzeesScored();
-        engine.SetRoll(2, 2, 2, 2, 2);
+        engine.SetRoll(1, 1, 1, 1, 1);
 
         Assert.True(engine.IsFullSheetYahtzeeBonusRoll);
-        Assert.Equal(PickStatus.Valid, engine.GetPickStatus(4, ScoreCategory.FullHouse));
-        Assert.Equal(PickStatus.Valid, engine.GetPickStatus(2, ScoreCategory.Aces));
-        Assert.False(engine.TryScratch(4, ScoreCategory.FullHouse, Pen).Applied);
+        Assert.Equal(PickStatus.Valid, engine.GetPickStatus(4, category));
 
-        var result = engine.TryApplyScore(4, ScoreCategory.FullHouse, Pen);
+        var result = engine.TryApplyScore(4, category, Pen);
 
         Assert.True(result.Applied);
-        Assert.Equal(50, result.Score);
+        Assert.Equal(5, result.Score);
         Assert.True(result.WasYahtzee);
         Assert.True(result.YahtzeeBonusAwarded);
         Assert.Equal(1, engine.Cards[4].YahtzeeBonusCount);
         Assert.Equal(0, engine.Cards[0].YahtzeeBonusCount);
+    }
+
+    [Fact]
+    public void FullSheet_ExtraYahtzeeInInvalidCategory_MayBeScratchedWithBonus()
+    {
+        var engine = FullSheetWithAllYahtzeesScored();
+        engine.SetRoll(1, 1, 1, 1, 1);
+
+        Assert.Equal(PickStatus.Scratch, engine.GetPickStatus(3, ScoreCategory.FullHouse));
+        Assert.False(engine.TryApplyScore(3, ScoreCategory.FullHouse, Pen).Applied);
+
+        var result = engine.TryScratch(3, ScoreCategory.FullHouse, Pen);
+
+        Assert.True(result.Applied);
+        Assert.True(result.WasScratch);
+        Assert.Equal(0, result.Score);
+        Assert.True(result.YahtzeeBonusAwarded);
+        Assert.Equal(1, engine.Cards[3].YahtzeeBonusCount);
     }
 
     [Fact]
@@ -255,7 +275,7 @@ public class YahtzeeBonusAndJokerTests
         var engine = FullSheetWithAllYahtzeesScored();
         engine.SetRoll(3, 3, 3, 3, 3);
 
-        engine.TryApplyScore(1, ScoreCategory.LargeStraight, Pen);
+        engine.TryScratch(1, ScoreCategory.LargeStraight, Pen);
         Assert.Equal(1, engine.Cards[1].YahtzeeBonusCount);
 
         Assert.True(engine.Undo());

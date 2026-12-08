@@ -159,8 +159,8 @@ public sealed class BotSimulator(SheetEvaluator evaluator)
             bool extraYahtzee = cards == YahtzeeGameEngine.GameCount
                 && yahtzeeScored.All(scored => scored)
                 && ScoreRules.IsFiveOfAKind(dice);
-            int points = extraYahtzee ? 50 : tables.Points[roll * DiceTables.CategoryCount + category];
-            bool valid = extraYahtzee || ScoreRules.EvaluateCategory((ScoreCategory)category, dice).IsValid;
+            int points = tables.Points[roll * DiceTables.CategoryCount + category];
+            bool valid = ScoreRules.EvaluateCategory((ScoreCategory)category, dice).IsValid;
             Add(
                 valid ? "Score" : "Scratch",
                 turn,

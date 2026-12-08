@@ -1239,7 +1239,7 @@
         _announcement = $"Roll {_engine.RollCount} of {YahtzeeGameEngine.RollsPerTurn}. Dice: {string.Join(", ", _engine.Dice.Select(d => d.Value))}."
             + (_engine.IsYahtzeeRolled ? " Yahtzee!" : string.Empty)
             + (_engine.IsJokerRoll ? " Joker roll." : string.Empty)
-            + (_engine.IsFullSheetYahtzeeBonusRoll ? " Extra Yahtzee. Score 50 in any open box plus 100 bonus points." : string.Empty);
+            + (_engine.IsFullSheetYahtzeeBonusRoll ? " Extra Yahtzee. Choose an open box for its normal score plus 100 bonus points, or scratch it for 100 bonus points." : string.Empty);
         await RefreshOddsAfterRenderAsync();
         if (_engine.IsYahtzeeRolled)
         {
@@ -1441,7 +1441,7 @@
 
         if (_engine.IsFullSheetYahtzeeBonusRoll)
         {
-            return (headline, "Extra Yahtzee Score 50 in any open box plus 100 bonus points");
+            return (headline, "Extra Yahtzee Score an open box normally or scratch it, plus 100 bonus points");
         }
 
         return (headline, _engine.AwaitingScoreSelection ? "Choose a score" : "Choose a score or hold dice and roll again");
@@ -1475,8 +1475,12 @@
         else if (status == PickStatus.Valid)
         {
             state = _engine.IsFullSheetYahtzeeBonusRoll
-                ? "open, scores 50 plus 100 Yahtzee bonus points"
+                ? "open, scores normally plus 100 Yahtzee bonus points"
                 : "open, scores with these dice";
+        }
+        else if (status == PickStatus.Scratch && _engine.IsFullSheetYahtzeeBonusRoll)
+        {
+            state = "open, can be scratched for 0 plus 100 Yahtzee bonus points";
         }
         else if (status == PickStatus.Scratch)
         {
