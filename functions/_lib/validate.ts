@@ -2,11 +2,12 @@ export type GameMode = "Single" | "FullSheet";
 export type Period = "all" | "week";
 
 // Per card: upper 105 + 35 bonus, lower 235 (30+30+25+30+40+50+30) = 375.
-// Single mode may add a 100-point Yahtzee bonus up to 12 times; Full Sheet has no bonus or Joker.
+// Single mode may add a 100-point Yahtzee bonus up to 12 times.
+// Full Sheet can award 72 extra Yahtzees as 50 in the box plus a 100-point bonus.
 const MAX_CARD = 375;
 export const MAX_SCORE: Record<GameMode, number> = {
   Single: MAX_CARD + 12 * 100,
-  FullSheet: MAX_CARD * 6,
+  FullSheet: 6 * 6 * 50 + 7 * 6 * 50 + 6 * 35 + 72 * 100,
 };
 
 export const MAX_SCORES_PER_HOUR = 20;

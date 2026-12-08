@@ -56,6 +56,7 @@ public class PersistenceAndProbabilityTests
         Assert.True(restored.TryLoad(engine.Serialize()));
 
         Assert.Equal(engine.Mode, restored.Mode);
+        Assert.True(restored.FullSheetYahtzeeBonusEnabled);
         Assert.Equal(engine.RollCount, restored.RollCount);
         Assert.Equal(engine.Dice.Select(d => (d.Id, d.Value, d.IsHeld)), restored.Dice.Select(d => (d.Id, d.Value, d.IsHeld)));
         Assert.Equal(2, restored.Cards[0].YahtzeeBonusCount);
@@ -63,6 +64,28 @@ public class PersistenceAndProbabilityTests
         Assert.Equal("#ABCDEF", restored.Cards[2].Scores[ScoreCategory.Threes].PenColorHex);
         Assert.True(restored.Cards[1].Scores[ScoreCategory.Yahtzee].IsScratch);
         Assert.True(restored.CanUndo);
+    }
+
+    [Fact]
+    public void LegacySave_DoesNotEnableFullSheetYahtzeeBonuses()
+    {
+        var engine = NewGame(GameMode.FullSheet);
+        for (int card = 0; card < YahtzeeGameEngine.GameCount; card++)
+        {
+            engine.Fill(card, ScoreCategory.Yahtzee, 50);
+        }
+
+        string legacyJson = System.Text.RegularExpressions.Regex.Replace(
+            engine.Serialize(),
+            "\"FullSheetYahtzeeBonusEnabled\":true,",
+            string.Empty);
+        var restored = NewGame();
+
+        Assert.True(restored.TryLoad(legacyJson));
+        Assert.False(restored.FullSheetYahtzeeBonusEnabled);
+        restored.SetRoll(5, 5, 5, 5, 5);
+        Assert.False(restored.IsFullSheetYahtzeeBonusRoll);
+        Assert.Equal(PickStatus.Scratch, restored.GetPickStatus(0, ScoreCategory.FullHouse));
     }
 
     [Fact]

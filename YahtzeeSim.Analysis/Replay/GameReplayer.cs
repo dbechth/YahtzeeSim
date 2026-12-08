@@ -13,7 +13,7 @@ public sealed record RollStep(int RollNumber, int[] Dice, bool[] Kept, int HoldP
 }
 
 /// <summary>Where a turn's dice were scored.</summary>
-public sealed record ScoredBox(int Card, ScoreCategory Category, int Points, bool Scratch, long At);
+public sealed record ScoredBox(int Card, ScoreCategory Category, int Points, bool Scratch, long At, bool YahtzeeBonus);
 
 /// <summary>One finished turn: the board before it, every roll, and where it was scored.</summary>
 public sealed class ReplayedTurn
@@ -46,6 +46,8 @@ public sealed class ReplayedGame
 
     /// <summary>Final points per card per category (index [card][category]).</summary>
     public required int[][] CardScores { get; init; }
+
+    public required int[] CardYahtzeeBonuses { get; init; }
 
     public required int[] CardTotals { get; init; }
 
@@ -81,6 +83,7 @@ public static class GameReplayer
         string gameId = score.GameId;
         var ordered = actions.OrderBy(a => a.Seq).ToList();
         var cardScores = Enumerable.Range(0, Cards).Select(_ => new int?[DiceTables.CategoryCount]).ToArray();
+        var cardYahtzeeBonuses = new int[Cards];
         var completed = new List<(ReplayedTurn Turn, bool[] Held)>();
         var held = new bool[5];
         ReplayedTurn? current = null;
@@ -208,8 +211,27 @@ public static class GameReplayer
                         Fail(a, $"{category} on card {card + 1} is already filled");
                     }
 
-                    var (valid, points) = ScoreRules.EvaluateCategory(category, dice!);
                     bool scratch = a.Action == "Scratch";
+                    bool extraYahtzee = a.YahtzeeBonus;
+                    bool allYahtzeesScored = Enumerable.Range(0, Cards)
+                        .All(c => cardScores[c][(int)ScoreCategory.Yahtzee] == 50);
+                    int points;
+                    bool valid;
+                    if (extraYahtzee)
+                    {
+                        if (scratch || !allYahtzeesScored || !ScoreRules.IsFiveOfAKind(dice!))
+                        {
+                            Fail(a, "Yahtzee bonus is not available for this roll and board");
+                        }
+
+                        valid = true;
+                        points = 50;
+                    }
+                    else
+                    {
+                        (valid, points) = ScoreRules.EvaluateCategory(category, dice!);
+                    }
+
                     if (scratch == valid || (scratch ? 0 : points) != a.Points)
                     {
                         Fail(a, $"{a.Action} of {category} for {a.Points} points does not match the dice {a.Dice}");
@@ -221,7 +243,12 @@ public static class GameReplayer
                     }
 
                     cardScores[card][(int)category] = a.Points;
-                    current.Box = new ScoredBox(card, category, a.Points!.Value, scratch, a.OccurredAt);
+                    if (extraYahtzee)
+                    {
+                        cardYahtzeeBonuses[card]++;
+                    }
+
+                    current.Box = new ScoredBox(card, category, a.Points!.Value, scratch, a.OccurredAt, extraYahtzee);
                     completed.Add((current, (bool[])held.Clone()));
                     current = null;
                     dice = null;
@@ -248,6 +275,11 @@ public static class GameReplayer
                     completed.RemoveAt(completed.Count - 1);
                     var box = turn.Box!;
                     cardScores[box.Card][(int)box.Category] = null;
+                    if (box.YahtzeeBonus)
+                    {
+                        cardYahtzeeBonuses[box.Card]--;
+                    }
+
                     undoneBoxes[turn.Turn] = (box.Card, box.Category);
                     turn.Box = null;
                     current = turn;
@@ -279,7 +311,10 @@ public static class GameReplayer
         }
 
         var finalScores = cardScores.Select(c => c.Select(v => v!.Value).ToArray()).ToArray();
-        var totals = finalScores.Select(c => c.Sum() + (c.Take(6).Sum() >= GameCardState.UpperBonusThreshold ? GameCardState.UpperBonusValue : 0)).ToArray();
+        var totals = finalScores.Select((c, card) =>
+            c.Sum()
+            + (c.Take(6).Sum() >= GameCardState.UpperBonusThreshold ? GameCardState.UpperBonusValue : 0)
+            + cardYahtzeeBonuses[card] * GameCardState.YahtzeeBonusValue).ToArray();
         if (totals.Sum() != score.Total)
         {
             throw new ReplayException(gameId, ordered.Count, $"replayed total {totals.Sum()} does not match the submitted total {score.Total}");
@@ -294,6 +329,7 @@ public static class GameReplayer
             PlayedAt = score.PlayedAt,
             Turns = [.. completed.Select(c => c.Turn)],
             CardScores = finalScores,
+            CardYahtzeeBonuses = cardYahtzeeBonuses,
             CardTotals = totals,
             UndoCount = undoCount,
             UndoChangedBox = undoChanged,

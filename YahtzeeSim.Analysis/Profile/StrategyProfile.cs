@@ -136,7 +136,7 @@ public sealed record StrategyProfile(
             games.Sum(g => g.Game.UndoCount),
             games.Sum(g => g.Game.UndoChangedBox),
             games.Sum(g => g.Game.UndoAfterNextRoll),
-            turns.Count(t => t.Box!.Category == ScoreCategory.Yahtzee && !t.Box.Scratch),
+            turns.Count(t => t.Box!.YahtzeeBonus || (t.Box.Category == ScoreCategory.Yahtzee && !t.Box.Scratch)),
             Median(turnSeconds));
     }
 

@@ -10,7 +10,7 @@ public sealed class GameCardState
 
     public Dictionary<ScoreCategory, ScoreCellState> Scores { get; set; }
 
-    /// <summary>Number of check marks in the Yahtzee Bonus row (Single mode only).</summary>
+    /// <summary>Number of check marks in the Yahtzee Bonus row.</summary>
     public int YahtzeeBonusCount { get; set; }
 
     public GameCardState()

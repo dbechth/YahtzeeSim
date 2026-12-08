@@ -110,6 +110,7 @@ public sealed class BotSimulator(SheetEvaluator evaluator)
         var board = new CardPosition[cards];
         var cardPoints = new int[cards];
         var categoryPoints = new int[DiceTables.CategoryCount];
+        var yahtzeeScored = new bool[cards];
         var turnValues = new TurnValues(tables);
         List<ActionRow>? actions = gameId == null ? null : [];
         int seq = 0;
@@ -155,12 +156,28 @@ public sealed class BotSimulator(SheetEvaluator evaluator)
             int choice = turnValues.FinalChoice[roll];
             int card = choice / DiceTables.CategoryCount;
             int category = choice % DiceTables.CategoryCount;
-            int points = tables.Points[roll * DiceTables.CategoryCount + category];
-            bool valid = ScoreRules.EvaluateCategory((ScoreCategory)category, dice).IsValid;
-            Add(valid ? "Score" : "Scratch", turn, rollNumber, dice, gameIndex: card, category: (ScoreCategory)category, points: points);
-            cardPoints[card] += board[card].Reward(category, points);
+            bool extraYahtzee = cards == YahtzeeGameEngine.GameCount
+                && yahtzeeScored.All(scored => scored)
+                && ScoreRules.IsFiveOfAKind(dice);
+            int points = extraYahtzee ? 50 : tables.Points[roll * DiceTables.CategoryCount + category];
+            bool valid = extraYahtzee || ScoreRules.EvaluateCategory((ScoreCategory)category, dice).IsValid;
+            Add(
+                valid ? "Score" : "Scratch",
+                turn,
+                rollNumber,
+                dice,
+                gameIndex: card,
+                category: (ScoreCategory)category,
+                points: points,
+                bonus: extraYahtzee);
+            cardPoints[card] += board[card].Reward(category, points)
+                + (extraYahtzee ? GameCardState.YahtzeeBonusValue : 0);
             categoryPoints[category] += points;
             board[card] = board[card].After(category, points);
+            if (category == (int)ScoreCategory.Yahtzee && valid && points == 50)
+            {
+                yahtzeeScored[card] = true;
+            }
         }
 
         int bonuses = board.Count(p => p.UpperSum >= GameCardState.UpperBonusThreshold);
@@ -189,7 +206,7 @@ public sealed class BotSimulator(SheetEvaluator evaluator)
             }
         }
 
-        void Add(string action, int turn, int rollNumber, int[] values, int? dieId = null, int? gameIndex = null, ScoreCategory? category = null, int? points = null)
+        void Add(string action, int turn, int rollNumber, int[] values, int? dieId = null, int? gameIndex = null, ScoreCategory? category = null, int? points = null, bool bonus = false)
         {
             if (actions == null)
             {
@@ -213,7 +230,7 @@ public sealed class BotSimulator(SheetEvaluator evaluator)
                 gameIndex,
                 category?.ToString(),
                 points,
-                false));
+                bonus));
         }
     }
 }

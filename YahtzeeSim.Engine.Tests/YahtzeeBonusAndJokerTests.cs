@@ -3,13 +3,24 @@ using static YahtzeeSim.Engine.Tests.TestHelpers;
 
 namespace YahtzeeSim.Engine.Tests;
 
-// SW-RUL-11: Yahtzee bonus and Joker rules (Single mode only)
+// SW-RUL-11: Yahtzee bonus and Joker rules
 public class YahtzeeBonusAndJokerTests
 {
     private static YahtzeeGameEngine GameWithYahtzeeScored(int yahtzeeValue = 50, bool scratch = false, GameMode mode = GameMode.Single)
     {
         var engine = NewGame(mode);
         engine.Fill(0, ScoreCategory.Yahtzee, yahtzeeValue, scratch);
+        return engine;
+    }
+
+    private static YahtzeeGameEngine FullSheetWithAllYahtzeesScored()
+    {
+        var engine = NewGame(GameMode.FullSheet);
+        for (int card = 0; card < YahtzeeGameEngine.GameCount; card++)
+        {
+            engine.Fill(card, ScoreCategory.Yahtzee, 50);
+        }
+
         return engine;
     }
 
@@ -184,7 +195,7 @@ public class YahtzeeBonusAndJokerTests
     }
 
     [Fact]
-    public void FullSheet_HasNoBonusAndNoJoker()
+    public void FullSheet_BeforeAllYahtzeesAreScored_HasNoBonusOrJoker()
     {
         var engine = GameWithYahtzeeScored(50, mode: GameMode.FullSheet);
         engine.SetRoll(4, 4, 4, 4, 4);
@@ -198,6 +209,59 @@ public class YahtzeeBonusAndJokerTests
         Assert.True(result.Applied);
         Assert.False(result.YahtzeeBonusAwarded);
         Assert.Equal(0, engine.Cards[0].YahtzeeBonusCount);
+    }
+
+    [Fact]
+    public void FullSheet_ExtraYahtzeeAfterAllSixWereScored_ScoresFiftyAnywhereWithBonus()
+    {
+        var engine = FullSheetWithAllYahtzeesScored();
+        engine.SetRoll(2, 2, 2, 2, 2);
+
+        Assert.True(engine.IsFullSheetYahtzeeBonusRoll);
+        Assert.Equal(PickStatus.Valid, engine.GetPickStatus(4, ScoreCategory.FullHouse));
+        Assert.Equal(PickStatus.Valid, engine.GetPickStatus(2, ScoreCategory.Aces));
+        Assert.False(engine.TryScratch(4, ScoreCategory.FullHouse, Pen).Applied);
+
+        var result = engine.TryApplyScore(4, ScoreCategory.FullHouse, Pen);
+
+        Assert.True(result.Applied);
+        Assert.Equal(50, result.Score);
+        Assert.True(result.WasYahtzee);
+        Assert.True(result.YahtzeeBonusAwarded);
+        Assert.Equal(1, engine.Cards[4].YahtzeeBonusCount);
+        Assert.Equal(0, engine.Cards[0].YahtzeeBonusCount);
+    }
+
+    [Fact]
+    public void FullSheet_ExtraYahtzeeRequiresEveryYahtzeeBoxToHoldFifty()
+    {
+        var engine = FullSheetWithAllYahtzeesScored();
+        engine.Fill(5, ScoreCategory.Yahtzee, 0, scratch: true);
+        engine.SetRoll(6, 6, 6, 6, 6);
+
+        Assert.False(engine.IsFullSheetYahtzeeBonusRoll);
+        Assert.Equal(PickStatus.Scratch, engine.GetPickStatus(0, ScoreCategory.FullHouse));
+
+        var result = engine.TryApplyScore(0, ScoreCategory.Chance, Pen);
+        Assert.True(result.Applied);
+        Assert.Equal(30, result.Score);
+        Assert.False(result.YahtzeeBonusAwarded);
+        Assert.Equal(0, engine.Cards[0].YahtzeeBonusCount);
+    }
+
+    [Fact]
+    public void FullSheet_BonusIsRestoredByUndo()
+    {
+        var engine = FullSheetWithAllYahtzeesScored();
+        engine.SetRoll(3, 3, 3, 3, 3);
+
+        engine.TryApplyScore(1, ScoreCategory.LargeStraight, Pen);
+        Assert.Equal(1, engine.Cards[1].YahtzeeBonusCount);
+
+        Assert.True(engine.Undo());
+
+        Assert.Equal(0, engine.Cards[1].YahtzeeBonusCount);
+        Assert.False(engine.Cards[1].Scores[ScoreCategory.LargeStraight].IsFilled);
     }
 
     [Fact]

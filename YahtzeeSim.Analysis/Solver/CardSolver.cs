@@ -42,7 +42,7 @@ public sealed class CardSolver
     public const int UpperCap = 63;
     private const int UpperStates = UpperCap + 1;
     private const int MaskCount = 1 << DiceTables.CategoryCount;
-    private const int AssetVersion = 1;
+    private const int AssetVersion = 2;
 
     private static readonly byte[] AssetMagic = "YSCV"u8.ToArray();
 
@@ -224,7 +224,8 @@ public sealed class CardSolver
             }
 
             hash = hash * 31 + GameCardState.UpperBonusThreshold;
-            return hash * 31 + GameCardState.UpperBonusValue;
+            hash = hash * 31 + GameCardState.UpperBonusValue;
+            return hash * 31 + AssetVersion;
         }
     }
 

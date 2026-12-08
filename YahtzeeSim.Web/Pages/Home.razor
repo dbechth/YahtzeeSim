@@ -1238,7 +1238,8 @@
         _noticeText = string.Empty;
         _announcement = $"Roll {_engine.RollCount} of {YahtzeeGameEngine.RollsPerTurn}. Dice: {string.Join(", ", _engine.Dice.Select(d => d.Value))}."
             + (_engine.IsYahtzeeRolled ? " Yahtzee!" : string.Empty)
-            + (_engine.IsJokerRoll ? " Joker roll." : string.Empty);
+            + (_engine.IsJokerRoll ? " Joker roll." : string.Empty)
+            + (_engine.IsFullSheetYahtzeeBonusRoll ? " Extra Yahtzee. Score 50 in any open box plus 100 bonus points." : string.Empty);
         await RefreshOddsAfterRenderAsync();
         if (_engine.IsYahtzeeRolled)
         {
@@ -1438,6 +1439,11 @@
             return (headline, "Joker Use the matching upper box or any open lower box at full value");
         }
 
+        if (_engine.IsFullSheetYahtzeeBonusRoll)
+        {
+            return (headline, "Extra Yahtzee Score 50 in any open box plus 100 bonus points");
+        }
+
         return (headline, _engine.AwaitingScoreSelection ? "Choose a score" : "Choose a score or hold dice and roll again");
     }
 
@@ -1468,7 +1474,9 @@
         }
         else if (status == PickStatus.Valid)
         {
-            state = "open, scores with these dice";
+            state = _engine.IsFullSheetYahtzeeBonusRoll
+                ? "open, scores 50 plus 100 Yahtzee bonus points"
+                : "open, scores with these dice";
         }
         else if (status == PickStatus.Scratch)
         {

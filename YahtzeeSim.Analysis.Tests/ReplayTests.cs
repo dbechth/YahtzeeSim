@@ -1,6 +1,7 @@
 using YahtzeeSim.Analysis.Data;
 using YahtzeeSim.Analysis.Replay;
 using YahtzeeSim.Analysis.Solver;
+using YahtzeeSim.Engine;
 
 namespace YahtzeeSim.Analysis.Tests;
 
@@ -148,11 +149,120 @@ public class ReplayTests
     }
 
     [Fact]
+    public void FullSheetYahtzeeBonusIsReplayedIntoTheSelectedCardsTotal()
+    {
+        var (score, actions) = FullSheetWithAdditionalYahtzee(useBonus: true);
+
+        var replayed = GameReplayer.Replay(score, actions);
+
+        Assert.Equal(1, replayed.CardYahtzeeBonuses[2]);
+        Assert.Equal(50, replayed.CardScores[2][(int)ScoreCategory.FullHouse]);
+        Assert.Equal(score.Total, replayed.Total);
+    }
+
+    [Fact]
+    public void LegacyFullSheetActionsStillReplayWithoutTheNewBonusRule()
+    {
+        var (score, actions) = FullSheetWithAdditionalYahtzee(useBonus: false);
+
+        var replayed = GameReplayer.Replay(score, actions);
+
+        Assert.All(replayed.CardYahtzeeBonuses, count => Assert.Equal(0, count));
+        Assert.Equal(0, replayed.CardScores[2][(int)ScoreCategory.FullHouse]);
+        Assert.Equal(score.Total, replayed.Total);
+    }
+
+    [Fact]
     public void CsvParserHandlesQuotesAndLineEndings()
     {
         var rows = Csv.Parse("a,b,c\r\n\"x, y\",\"say \"\"hi\"\"\",\n1,2,3");
         Assert.Equal(3, rows.Count);
         Assert.Equal(["x, y", "say \"hi\"", ""], rows[1]);
         Assert.Equal(["1", "2", "3"], rows[2]);
+    }
+
+    private static (ScoreRow Score, List<ActionRow> Actions) FullSheetWithAdditionalYahtzee(bool useBonus)
+    {
+        const string gameId = "replay-bonus";
+        var actions = new List<ActionRow>();
+        var scores = Enumerable.Range(0, YahtzeeGameEngine.GameCount)
+            .Select(_ => new int?[DiceTables.CategoryCount])
+            .ToArray();
+        int seq = 0;
+        int turn = 0;
+
+        for (int card = 0; card < scores.Length; card++)
+        {
+            AddScore(card, ScoreCategory.Yahtzee, [1, 1, 1, 1, 1], false);
+        }
+
+        AddScore(2, ScoreCategory.FullHouse, [2, 2, 2, 2, 2], useBonus);
+
+        for (int card = 0; card < scores.Length; card++)
+        {
+            foreach (var category in ScoreRules.ScoringCategories)
+            {
+                if (scores[card][(int)category] == null)
+                {
+                    AddScore(card, category, [1, 2, 3, 4, 6], false);
+                }
+            }
+        }
+
+        var totals = scores.Select((card, cardIndex) =>
+        {
+            int subtotal = card.Sum(value => value!.Value);
+            int upper = card.Take(6).Sum(value => value!.Value);
+            return subtotal
+                + (upper >= GameCardState.UpperBonusThreshold ? GameCardState.UpperBonusValue : 0)
+                + (useBonus && cardIndex == 2 ? GameCardState.YahtzeeBonusValue : 0);
+        }).ToArray();
+        var score = new ScoreRow(1, "Replay", "replay-user", gameId, "FullSheet", totals.Sum(), 2_000_000);
+        return (score, actions);
+
+        void AddScore(int card, ScoreCategory category, int[] dice, bool bonus)
+        {
+            turn++;
+            AddAction("Roll", null, null, null, false, dice);
+
+            int points;
+            bool valid;
+            if (bonus)
+            {
+                points = 50;
+                valid = true;
+            }
+            else
+            {
+                (valid, points) = ScoreRules.EvaluateCategory(category, dice);
+            }
+
+            string action = valid ? "Score" : "Scratch";
+            int recordedPoints = valid ? points : 0;
+            scores[card][(int)category] = recordedPoints;
+            AddAction(action, card, category, recordedPoints, bonus, dice);
+        }
+
+        void AddAction(string action, int? card, ScoreCategory? category, int? points, bool bonus, int[] dice)
+        {
+            seq++;
+            actions.Add(new ActionRow(
+                seq,
+                "Replay",
+                "replay-user",
+                gameId,
+                seq,
+                "FullSheet",
+                action,
+                1_000_000 + seq,
+                turn,
+                1,
+                string.Concat(dice),
+                null,
+                card,
+                category?.ToString(),
+                points,
+                bonus));
+        }
     }
 }

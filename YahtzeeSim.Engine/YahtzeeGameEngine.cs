@@ -21,6 +21,7 @@ public sealed class YahtzeeGameEngine
     public List<GameCardState> Cards { get; private set; } = [];
     public GameMode Mode { get; private set; } = GameMode.Single;
     public int RollCount { get; private set; }
+    public bool FullSheetYahtzeeBonusEnabled { get; private set; }
 
     /// <summary>Identifies one game across autosave/resume so a finished score is only ever submitted once.</summary>
     public Guid GameId { get; private set; } = Guid.NewGuid();
@@ -51,6 +52,13 @@ public sealed class YahtzeeGameEngine
     /// </summary>
     public bool IsJokerRoll => IsJokerActive(Cards[0]);
 
+    /// <summary>True when a Full Sheet Yahtzee may be scored in any open box for 50 plus the 100-point bonus.</summary>
+    public bool IsFullSheetYahtzeeBonusRoll =>
+        FullSheetYahtzeeBonusEnabled
+        && Mode == GameMode.FullSheet
+        && IsYahtzeeRolled
+        && Cards.All(HasScoredYahtzee);
+
     public YahtzeeGameEngine(Random? random = null)
     {
         _random = random ?? new Random();
@@ -61,6 +69,7 @@ public sealed class YahtzeeGameEngine
     {
         Mode = mode;
         RollCount = 0;
+        FullSheetYahtzeeBonusEnabled = true;
         GameId = Guid.NewGuid();
         ChallengeId = null;
         _undoSnapshot = null;
@@ -129,6 +138,11 @@ public sealed class YahtzeeGameEngine
         if (card.Scores[category].IsFilled)
         {
             return PickStatus.Unavailable;
+        }
+
+        if (IsFullSheetYahtzeeBonusRoll)
+        {
+            return PickStatus.Valid;
         }
 
         var diceValues = GetDiceValues();
@@ -275,18 +289,22 @@ public sealed class YahtzeeGameEngine
         var card = Cards[gameIndex];
         var cell = card.Scores[category];
         var diceValues = GetDiceValues();
+        bool isFullSheetBonus = IsFullSheetYahtzeeBonusRoll;
         bool isJoker = IsJokerActive(card);
         var yahtzeeCell = card.Scores[ScoreCategory.Yahtzee];
-        bool awardBonus = isJoker && !yahtzeeCell.IsScratch && (yahtzeeCell.Value ?? 0) > 0;
+        bool awardBonus = isFullSheetBonus
+            || (isJoker && !yahtzeeCell.IsScratch && (yahtzeeCell.Value ?? 0) > 0);
 
         _undoSnapshot = CreateSnapshot();
 
         int score = 0;
         if (!scratch)
         {
-            score = isJoker
-                ? ScoreRules.EvaluateJokerCategory(category, diceValues).Score
-                : ScoreRules.EvaluateCategory(category, diceValues).Score;
+            score = isFullSheetBonus
+                ? 50
+                : isJoker
+                    ? ScoreRules.EvaluateJokerCategory(category, diceValues).Score
+                    : ScoreRules.EvaluateCategory(category, diceValues).Score;
         }
 
         cell.Value = score;
@@ -310,6 +328,12 @@ public sealed class YahtzeeGameEngine
             && RollCount > 0
             && ScoreRules.IsFiveOfAKind(GetDiceValues())
             && card.Scores[ScoreCategory.Yahtzee].IsFilled;
+    }
+
+    private static bool HasScoredYahtzee(GameCardState card)
+    {
+        var cell = card.Scores[ScoreCategory.Yahtzee];
+        return !cell.IsScratch && cell.Value == 50;
     }
 
     private int[] GetDiceValues()
@@ -381,6 +405,7 @@ public sealed class YahtzeeGameEngine
         {
             RollCount = RollCount,
             Mode = Mode,
+            FullSheetYahtzeeBonusEnabled = FullSheetYahtzeeBonusEnabled,
             Dice = Dice.Select(d => new DieState { Id = d.Id, Value = d.Value, IsHeld = d.IsHeld }).ToList(),
             Cards = Cards.Select(c => c.Clone()).ToList()
         };
@@ -390,6 +415,7 @@ public sealed class YahtzeeGameEngine
     {
         RollCount = snapshot.RollCount;
         Mode = snapshot.Mode;
+        FullSheetYahtzeeBonusEnabled = snapshot.FullSheetYahtzeeBonusEnabled;
         Dice = snapshot.Dice.Select(d => new DieState { Id = d.Id, Value = d.Value, IsHeld = d.IsHeld }).ToList();
         Cards = snapshot.Cards.Select(c => c.Clone()).ToList();
     }
