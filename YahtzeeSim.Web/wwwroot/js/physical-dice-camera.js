@@ -24,6 +24,9 @@ window.yahtzeeSimPhysicalDice = (function () {
     let previousGray = null;
     let stableCandidate = null;
     let pendingCandidate = null;
+    let observedCandidate = null;
+    let motionObserved = false;
+    let lastMotionScore = 0;
     let stableFrames = 0;
     let committedBoxes = [];
     let lastPublished = "";
@@ -640,13 +643,63 @@ window.yahtzeeSimPhysicalDice = (function () {
             return false;
         }
 
-        for (let i = 0; i < first.dice.length; i++) {
-            const tolerance = Math.max(first.dice[i].w, first.dice[i].h, 18) * 0.38;
-            if (distance(first.dice[i], second.dice[i]) > tolerance) {
-                return false;
-            }
+        return candidateMotion(first, second) <= 0.34;
+    }
+
+    function candidateMotion(first, second) {
+        if (!first || !second || first.dice.length !== second.dice.length) {
+            return 0;
         }
-        return true;
+
+        const firstCenter = {
+            x: first.dice.reduce((sum, die) => sum + die.cx, 0) / first.dice.length,
+            y: first.dice.reduce((sum, die) => sum + die.cy, 0) / first.dice.length
+        };
+        const secondCenter = {
+            x: second.dice.reduce((sum, die) => sum + die.cx, 0) / second.dice.length,
+            y: second.dice.reduce((sum, die) => sum + die.cy, 0) / second.dice.length
+        };
+        let denominator = 0;
+        let transformA = 0;
+        let transformB = 0;
+        for (let i = 0; i < first.dice.length; i++) {
+            const px = first.dice[i].cx - firstCenter.x;
+            const py = first.dice[i].cy - firstCenter.y;
+            const qx = second.dice[i].cx - secondCenter.x;
+            const qy = second.dice[i].cy - secondCenter.y;
+            denominator += (px * px) + (py * py);
+            transformA += (px * qx) + (py * qy);
+            transformB += (px * qy) - (py * qx);
+        }
+        if (denominator === 0) {
+            return 0;
+        }
+        transformA /= denominator;
+        transformB /= denominator;
+        let maximum = 0;
+        for (let i = 0; i < second.dice.length; i++) {
+            const px = first.dice[i].cx - firstCenter.x;
+            const py = first.dice[i].cy - firstCenter.y;
+            const predicted = {
+                x: secondCenter.x + (transformA * px) - (transformB * py),
+                y: secondCenter.y + (transformB * px) + (transformA * py)
+            };
+            const scale = Math.max(
+                first.dice[i].w,
+                first.dice[i].h,
+                second.dice[i].w,
+                second.dice[i].h,
+                18
+            );
+            maximum = Math.max(
+                maximum,
+                Math.hypot(
+                    second.dice[i].cx - predicted.x,
+                    second.dice[i].cy - predicted.y
+                ) / scale
+            );
+        }
+        return maximum;
     }
 
     function hasNewOutcome(candidate) {
@@ -658,14 +711,7 @@ window.yahtzeeSimPhysicalDice = (function () {
             return true;
         }
 
-        const shift = estimateTranslation(committedBoxes, candidate.dice);
-        return candidate.dice.some((box, index) => {
-            const target = {
-                x: committedBoxes[index].cx + shift.x,
-                y: committedBoxes[index].cy + shift.y
-            };
-            return distance({ x: box.cx, y: box.cy }, target) > Math.max(box.w, box.h) * 0.64;
-        });
+        return candidateMotion({ dice: committedBoxes }, candidate) > 0.46;
     }
 
     function drawOverlay(dice) {
@@ -702,6 +748,9 @@ window.yahtzeeSimPhysicalDice = (function () {
             canvas.height = height;
             previousGray = null;
             stableCandidate = null;
+            observedCandidate = null;
+            motionObserved = false;
+            lastMotionScore = 0;
             stableFrames = 0;
         }
         return true;
@@ -744,23 +793,7 @@ window.yahtzeeSimPhysicalDice = (function () {
                 );
             }
 
-            const hadPreviousFrame = previousGray !== null;
-            let movingPixels = 0;
-            if (previousGray) {
-                for (let i = 0; i < gray.length; i++) {
-                    if (Math.abs(gray[i] - previousGray[i]) > 24) {
-                        movingPixels++;
-                    }
-                }
-            }
             previousGray = gray;
-            const motion = hadPreviousFrame ? movingPixels / gray.length : 0;
-            if (motion > 0.026 && !reframePending) {
-                requireMotion = false;
-                if (!pending) {
-                    await publish("moving", "Dice are moving. Waiting for the table to settle.");
-                }
-            }
 
             const found = findDice(gray);
             lastCandidateCount = found.totalCandidates;
@@ -768,9 +801,13 @@ window.yahtzeeSimPhysicalDice = (function () {
             lastThreshold = found.threshold;
             drawOverlay(found.dice);
             if (found.dice.length !== 5) {
+                if (observedCandidate) {
+                    motionObserved = true;
+                    lastMotionScore = 1;
+                }
                 stableFrames = 0;
                 stableCandidate = null;
-                if (!pending && motion <= 0.02) {
+                if (!pending) {
                     const missing = found.dice.length === 0
                         ? "I cannot isolate five dice. Improve lighting, contrast, or camera height."
                         : `${found.dice.length} dice visible. Keep all five flat and fully visible.`;
@@ -780,11 +817,24 @@ window.yahtzeeSimPhysicalDice = (function () {
             }
 
             const candidate = candidateFromDice(found.dice);
-            if (motion > 0.018) {
+            lastMotionScore = candidateMotion(observedCandidate, candidate);
+            if (lastMotionScore > 0.32) {
+                motionObserved = true;
+                requireMotion = false;
+                if (!pending) {
+                    await publish("moving", "Dice are moving. Waiting for the table to settle.");
+                }
                 stableFrames = 0;
                 stableCandidate = null;
+                observedCandidate = candidate;
                 return;
             }
+            if (rollCount > 0
+                && candidate.values.some((value, index) => value !== engineValues[index])) {
+                motionObserved = true;
+                requireMotion = false;
+            }
+            observedCandidate = candidate;
 
             if (sameCandidate(stableCandidate, candidate)) {
                 stableFrames++;
@@ -811,13 +861,19 @@ window.yahtzeeSimPhysicalDice = (function () {
             if (reframePending) {
                 committedBoxes = candidate.dice;
                 reframePending = false;
-                requireMotion = true;
+                requireMotion = rollCount > 0;
+                motionObserved = false;
                 stableFrames = 0;
                 await publish("ready", "Camera position updated. The next roll will be tracked automatically.", candidate, true);
                 return;
             }
 
-            if (requireMotion || !hasNewOutcome(candidate)) {
+            if (requireMotion && !motionObserved) {
+                await publish("ready", "Waiting for movement. Roll the dice you want to reroll.", candidate);
+                return;
+            }
+
+            if (!motionObserved && !hasNewOutcome(candidate)) {
                 await publish("ready", "Waiting for movement. Roll the dice you want to reroll.", candidate);
                 return;
             }
@@ -829,6 +885,7 @@ window.yahtzeeSimPhysicalDice = (function () {
             pending = true;
             pendingCandidate = candidate;
             requireMotion = false;
+            motionObserved = false;
             await publish("stable", `Roll detected: ${candidate.values.join(", ")}.`, candidate, true);
         } catch (error) {
             await publish("error", "Vision processing paused after an unexpected camera-frame error.", null, true);
@@ -1053,8 +1110,11 @@ window.yahtzeeSimPhysicalDice = (function () {
         }
         previousGray = null;
         stableCandidate = null;
+        observedCandidate = null;
+        motionObserved = false;
+        lastMotionScore = 0;
         stableFrames = 0;
-        requireMotion = true;
+        requireMotion = rollCount > 0;
         return cameraConfiguration("Zoom updated. Keep the dice inside the detection guide.");
     }
 
@@ -1080,10 +1140,13 @@ window.yahtzeeSimPhysicalDice = (function () {
             previousGray = null;
             stableCandidate = null;
             pendingCandidate = null;
+            observedCandidate = null;
+            motionObserved = false;
+            lastMotionScore = 0;
             pending = false;
             paused = false;
             stableFrames = 0;
-            requireMotion = true;
+            requireMotion = rollCount > 0;
             reframePending = false;
             context = canvas.getContext("2d", { willReadFrequently: true });
             if (!context) {
@@ -1111,6 +1174,8 @@ window.yahtzeeSimPhysicalDice = (function () {
             reframePending = rollCount > 0;
             paused = false;
             requireMotion = rollCount > 0;
+            motionObserved = false;
+            observedCandidate = null;
             startLoop();
             void recoverCamera("Camera reframed");
             return reframePending
@@ -1127,6 +1192,8 @@ window.yahtzeeSimPhysicalDice = (function () {
             pending = false;
             stableFrames = 0;
             requireMotion = true;
+            motionObserved = false;
+            observedCandidate = null;
             lastPublished = "";
         },
         setPaused: function (value) {
@@ -1163,6 +1230,8 @@ window.yahtzeeSimPhysicalDice = (function () {
                 })),
                 engineValues,
                 stableFrames,
+                motionObserved,
+                lastMotionScore,
                 lastCandidateCount,
                 lastDiceCount,
                 lastThreshold,
@@ -1189,7 +1258,9 @@ window.yahtzeeSimPhysicalDice = (function () {
             pendingCandidate = null;
             stableCandidate = null;
             stableFrames = 0;
-            requireMotion = true;
+            requireMotion = nextRoll > 0;
+            motionObserved = false;
+            observedCandidate = null;
             previousGray = null;
             if (rollCount === 0) {
                 committedBoxes = [];
