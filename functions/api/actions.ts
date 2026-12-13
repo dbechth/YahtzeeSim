@@ -1,16 +1,17 @@
 import { getSessionUser, isSafeMutation, json } from "../_lib/http";
+import { canUsePhysicalDiceCamera } from "../_lib/features";
 import type { Env } from "../_lib/providers";
 import { MAX_ACTIONS_PER_GAME, MAX_ACTIONS_PER_HOUR, validateActionBatch } from "../_lib/validate";
 
 // The validated batch is passed as one JSON parameter and expanded by SQLite, so a batch is a single D1 query.
 const INSERT_ACTIONS = `
   INSERT OR IGNORE INTO game_actions
-    (user_id, client_game_id, seq, mode, action, occurred_at, received_at, turn, roll_number, dice, die_id, game_index, category, points, yahtzee_bonus)
-  SELECT ?1, ?2, json_extract(j.value, '$.seq'), ?3, json_extract(j.value, '$.type'), json_extract(j.value, '$.at'), ?4,
+    (user_id, client_game_id, seq, mode, dice_input_mode, action, occurred_at, received_at, turn, roll_number, dice, die_id, game_index, category, points, yahtzee_bonus)
+  SELECT ?1, ?2, json_extract(j.value, '$.seq'), ?3, ?4, json_extract(j.value, '$.type'), json_extract(j.value, '$.at'), ?5,
          json_extract(j.value, '$.turn'), json_extract(j.value, '$.roll'), json_extract(j.value, '$.dice'),
          json_extract(j.value, '$.dieId'), json_extract(j.value, '$.gameIndex'),
          json_extract(j.value, '$.category'), json_extract(j.value, '$.points'), json_extract(j.value, '$.bonus')
-  FROM json_each(?5) AS j`;
+  FROM json_each(?6) AS j`;
 
 export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   if (!isSafeMutation(request)) {
@@ -26,7 +27,10 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   if (!batch.ok) {
     return json({ error: batch.error }, 400);
   }
-  const { gameId, mode, actions } = batch.value;
+  const { gameId, mode, diceInputMode, actions } = batch.value;
+  if (diceInputMode === "Physical" && !canUsePhysicalDiceCamera(user.id, env)) {
+    return json({ error: "feature_unavailable" }, 403);
+  }
 
   const recent = await env.DB.prepare("SELECT COUNT(*) AS n FROM game_actions WHERE user_id = ?1 AND received_at > ?2")
     .bind(user.id, now - 3_600_000)
@@ -43,7 +47,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   }
 
   // Re-sent actions (same game and sequence number) are ignored, so retries are safe.
-  await env.DB.prepare(INSERT_ACTIONS).bind(user.id, gameId, mode, now, JSON.stringify(actions)).run();
+  await env.DB.prepare(INSERT_ACTIONS).bind(user.id, gameId, mode, diceInputMode, now, JSON.stringify(actions)).run();
 
   return json({ accepted: actions.length });
 };

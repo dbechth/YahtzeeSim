@@ -7,7 +7,13 @@ using YahtzeeSim.Engine;
 namespace YahtzeeSim.Web.Services;
 
 /// <summary>A finished game waiting to upload. <see cref="ChallengeId"/> links it to a challenge (null for older queued items).</summary>
-public sealed record PendingScore(string UserId, Guid GameId, GameMode Mode, int Total, string? ChallengeId = null);
+public sealed record PendingScore(
+    string UserId,
+    Guid GameId,
+    GameMode Mode,
+    int Total,
+    string? ChallengeId = null,
+    DiceInputMode DiceInputMode = DiceInputMode.Virtual);
 
 /// <summary>
 /// Finished games waiting to be uploaded. They live in localStorage so a game completed offline (or just
@@ -26,7 +32,12 @@ public sealed class ScoreQueue(HttpClient http, IJSRuntime js, AccountService ac
     }
 
     /// <summary>Queues a finished game and tries to upload straight away. Returns true if nothing is left waiting for this user.</summary>
-    public async Task<bool> SubmitAsync(Guid gameId, GameMode mode, int total, string? challengeId = null)
+    public async Task<bool> SubmitAsync(
+        Guid gameId,
+        GameMode mode,
+        int total,
+        string? challengeId = null,
+        DiceInputMode diceInputMode = DiceInputMode.Virtual)
     {
         if (account.UserId is not { } userId)
         {
@@ -38,7 +49,7 @@ public sealed class ScoreQueue(HttpClient http, IJSRuntime js, AccountService ac
         {
             var items = await LoadAsync();
             items.RemoveAll(i => i.UserId == userId && i.GameId == gameId);
-            items.Add(new PendingScore(userId, gameId, mode, total, challengeId));
+            items.Add(new PendingScore(userId, gameId, mode, total, challengeId, diceInputMode));
             await SaveAsync(items);
         }
         finally
@@ -116,7 +127,16 @@ public sealed class ScoreQueue(HttpClient http, IJSRuntime js, AccountService ac
     {
         try
         {
-            using var response = await http.PostAsJsonAsync("api/scores", new { gameId = item.GameId, mode = item.Mode.ToString(), total = item.Total, challengeId = item.ChallengeId });
+            using var response = await http.PostAsJsonAsync(
+                "api/scores",
+                new
+                {
+                    gameId = item.GameId,
+                    mode = item.Mode.ToString(),
+                    diceInputMode = item.DiceInputMode.ToString(),
+                    total = item.Total,
+                    challengeId = item.ChallengeId
+                });
             if (response.StatusCode == HttpStatusCode.Unauthorized)
             {
                 return UploadOutcome.SessionExpired;

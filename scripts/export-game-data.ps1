@@ -54,7 +54,7 @@ $tables = @(
     @{
         Name = "actions"
         Key  = "id"
-        Sql  = "SELECT a.id, u.nickname, a.user_id, a.client_game_id, a.seq, a.mode, a.action, a.occurred_at, a.received_at, a.turn, a.roll_number, a.dice, a.die_id, a.game_index, a.category, a.points, a.yahtzee_bonus FROM game_actions a JOIN users u ON u.id = a.user_id {0} ORDER BY a.id LIMIT $PageSize"
+        Sql  = "SELECT a.id, u.nickname, a.user_id, a.client_game_id, a.seq, a.mode, a.dice_input_mode, a.action, a.occurred_at, a.received_at, a.turn, a.roll_number, a.dice, a.die_id, a.game_index, a.category, a.points, a.yahtzee_bonus FROM game_actions a JOIN users u ON u.id = a.user_id {0} ORDER BY a.id LIMIT $PageSize"
         KeyColumn = "a.id"
     }
 )

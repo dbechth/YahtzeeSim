@@ -6,6 +6,7 @@ import { onRequestGet } from "../functions/api/strategy";
 const action = (gameId: string, seq: number, kind = "Roll") => ({
   client_game_id: gameId,
   seq,
+  dice_input_mode: "Virtual" as const,
   action: kind,
   occurred_at: 1000 + seq,
   turn: 1,
@@ -37,7 +38,24 @@ describe("strategy payload", () => {
 
   it("keeps a finished game that has no recorded actions", () => {
     const payload = buildStrategyPayload(null, [{ client_game_id: "x", total: 1200, played_at: 5 }], []);
-    expect(payload.games).toEqual([{ gameId: "x", total: 1200, playedAt: 5, actions: [] }]);
+    expect(payload.games).toEqual([{
+      gameId: "x",
+      total: 1200,
+      playedAt: 5,
+      diceInputMode: "Virtual",
+      actions: [],
+    }]);
+  });
+
+  it("carries a physical dice game mode into the strategy payload", () => {
+    const physical = { ...action("camera", 1), dice_input_mode: "Physical" as const };
+    const payload = buildStrategyPayload(
+      "CameraTester",
+      [{ client_game_id: "camera", total: 1200, played_at: 5 }],
+      [physical],
+    );
+
+    expect(payload.games[0].diceInputMode).toBe("Physical");
   });
 });
 

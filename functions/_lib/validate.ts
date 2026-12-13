@@ -1,4 +1,5 @@
 export type GameMode = "Single" | "FullSheet";
+export type DiceInputMode = "Virtual" | "Physical";
 export type Period = "all" | "week";
 
 // Per card: upper 105 + 35 bonus, lower 235 (30+30+25+30+40+50+30) = 375.
@@ -30,6 +31,7 @@ export function parsePeriod(value: unknown): Period | null {
 export interface ScoreSubmission {
   gameId: string;
   mode: GameMode;
+  diceInputMode: DiceInputMode;
   total: number;
   /** The challenge this game was played for (optional). */
   challengeId?: string;
@@ -41,13 +43,16 @@ export function validateScoreSubmission(body: unknown): { ok: true; value: Score
   if (typeof body !== "object" || body === null) {
     return { ok: false, error: "invalid_body" };
   }
-  const { gameId, mode, total, challengeId } = body as Record<string, unknown>;
+  const { gameId, mode, diceInputMode = "Virtual", total, challengeId } = body as Record<string, unknown>;
   if (typeof gameId !== "string" || !UUID.test(gameId)) {
     return { ok: false, error: "invalid_game_id" };
   }
   const parsedMode = parseMode(mode);
   if (!parsedMode) {
     return { ok: false, error: "invalid_mode" };
+  }
+  if (diceInputMode !== "Virtual" && diceInputMode !== "Physical") {
+    return { ok: false, error: "invalid_dice_input_mode" };
   }
   if (typeof total !== "number" || !Number.isInteger(total) || total < 0 || total > MAX_SCORE[parsedMode]) {
     return { ok: false, error: "invalid_total" };
@@ -60,6 +65,7 @@ export function validateScoreSubmission(body: unknown): { ok: true; value: Score
     value: {
       gameId: gameId.toLowerCase(),
       mode: parsedMode,
+      diceInputMode,
       total,
       ...(typeof challengeId === "string" ? { challengeId } : {}),
     },
@@ -111,6 +117,7 @@ export interface GameAction {
 export interface ActionBatch {
   gameId: string;
   mode: GameMode;
+  diceInputMode: DiceInputMode;
   actions: GameAction[];
 }
 
@@ -188,13 +195,16 @@ export function validateActionBatch(body: unknown, now = Date.now()): { ok: true
   if (typeof body !== "object" || body === null) {
     return { ok: false, error: "invalid_body" };
   }
-  const { gameId, mode, actions } = body as Record<string, unknown>;
+  const { gameId, mode, diceInputMode = "Virtual", actions } = body as Record<string, unknown>;
   if (typeof gameId !== "string" || !UUID.test(gameId)) {
     return { ok: false, error: "invalid_game_id" };
   }
   const parsedMode = parseMode(mode);
   if (!parsedMode) {
     return { ok: false, error: "invalid_mode" };
+  }
+  if (diceInputMode !== "Virtual" && diceInputMode !== "Physical") {
+    return { ok: false, error: "invalid_dice_input_mode" };
   }
   if (!Array.isArray(actions) || actions.length < 1 || actions.length > MAX_ACTIONS_PER_BATCH) {
     return { ok: false, error: "invalid_actions" };
@@ -207,7 +217,10 @@ export function validateActionBatch(body: unknown, now = Date.now()): { ok: true
     }
     parsed.push(action);
   }
-  return { ok: true, value: { gameId: gameId.toLowerCase(), mode: parsedMode, actions: parsed } };
+  return {
+    ok: true,
+    value: { gameId: gameId.toLowerCase(), mode: parsedMode, diceInputMode, actions: parsed },
+  };
 }
 
 export function validateNickname(value: unknown): { ok: true; value: string } | { ok: false; error: string } {

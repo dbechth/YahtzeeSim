@@ -11,6 +11,7 @@ public sealed record ActionRow(
     string GameId,
     int Seq,
     string Mode,
+    string DiceInputMode,
     string Action,
     long OccurredAt,
     int Turn,
@@ -43,6 +44,7 @@ public sealed record ExportData(IReadOnlyList<UserRow> Users, IReadOnlyList<Scor
             r["client_game_id"],
             Int(r["seq"]),
             r["mode"],
+            Optional(r, "dice_input_mode", "Virtual"),
             r["action"],
             Long(r["occurred_at"]),
             Int(r["turn"]),
@@ -107,6 +109,12 @@ public sealed record ExportData(IReadOnlyList<UserRow> Users, IReadOnlyList<Scor
     private static long Long(string s) => long.Parse(s, NumberStyles.Integer, CultureInfo.InvariantCulture);
 
     private static int? NullableInt(string s) => string.IsNullOrEmpty(s) ? null : Int(s);
+
+    private static string Optional(
+        IReadOnlyDictionary<string, string> values,
+        string key,
+        string fallback) =>
+        values.TryGetValue(key, out var value) && !string.IsNullOrEmpty(value) ? value : fallback;
 }
 
 /// <summary>Minimal RFC 4180 CSV parser (quoted fields, doubled quotes, CRLF or LF).</summary>

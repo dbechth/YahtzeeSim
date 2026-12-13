@@ -25,7 +25,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
 
   const placeholders = ids.map((_, i) => `?${i + 2}`).join(", ");
   const actions = await env.DB.prepare(
-    `SELECT client_game_id, seq, action, occurred_at, turn, roll_number, dice, die_id, game_index, category, points
+    `SELECT client_game_id, seq, dice_input_mode, action, occurred_at, turn, roll_number, dice, die_id, game_index, category, points
      FROM game_actions
      WHERE user_id = ?1 AND client_game_id IN (${placeholders})
      ORDER BY client_game_id, seq`,

@@ -6,10 +6,13 @@ internal static class TestHelpers
 {
     public const string Pen = "#123456";
 
-    public static YahtzeeGameEngine NewGame(GameMode mode = GameMode.Single, int seed = 1)
+    public static YahtzeeGameEngine NewGame(
+        GameMode mode = GameMode.Single,
+        int seed = 1,
+        DiceInputMode inputMode = DiceInputMode.Virtual)
     {
         var engine = new YahtzeeGameEngine(new Random(seed));
-        engine.Reset(mode);
+        engine.Reset(mode, inputMode);
         return engine;
     }
 

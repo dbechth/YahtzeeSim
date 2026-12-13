@@ -7,6 +7,7 @@ using YahtzeeSim.Analysis.Replay;
 using YahtzeeSim.Analysis.Reports;
 using YahtzeeSim.Analysis.Solver;
 using YahtzeeSim.Analysis.Story;
+using YahtzeeSim.Engine;
 
 namespace YahtzeeSim.Web.Services;
 
@@ -38,7 +39,12 @@ public sealed class StrategyService(HttpClient http, AccountService account)
 
     private sealed record Payload(string? Nickname, int Limit, List<PayloadGame> Games);
 
-    private sealed record PayloadGame(string GameId, int Total, long PlayedAt, List<JsonElement[]> Actions);
+    private sealed record PayloadGame(
+        string GameId,
+        int Total,
+        long PlayedAt,
+        DiceInputMode DiceInputMode,
+        List<JsonElement[]> Actions);
 
     /// <summary>Downloads the games and builds the story. <paramref name="progress"/> receives short status lines.</summary>
     public async Task<StrategyReport> BuildAsync(Func<string, Task> progress)
@@ -217,6 +223,7 @@ public sealed class StrategyService(HttpClient http, AccountService account)
                     game.GameId,
                     seq,
                     "FullSheet",
+                    game.DiceInputMode.ToString(),
                     a[1].GetString() ?? string.Empty,
                     a[2].GetInt64(),
                     a[3].GetInt32(),

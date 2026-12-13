@@ -8,6 +8,8 @@ export interface Env {
   VAPID_PUBLIC_KEY?: string;
   VAPID_PRIVATE_KEY?: string;
   VAPID_SUBJECT?: string;
+  /** Comma-separated user ids allowed to use experimental features. */
+  PHYSICAL_DICE_USER_IDS?: string;
 }
 
 export interface AuthorizeRequest {

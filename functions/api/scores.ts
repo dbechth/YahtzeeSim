@@ -1,5 +1,6 @@
 import { recordEntry } from "../_lib/challenges";
 import { getSessionUser, isSafeMutation, json } from "../_lib/http";
+import { canUsePhysicalDiceCamera } from "../_lib/features";
 import { notify } from "../_lib/notify";
 import type { Env } from "../_lib/providers";
 import { MAX_SCORES_PER_HOUR, validateScoreSubmission } from "../_lib/validate";
@@ -20,7 +21,10 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, waitUnti
   if (!submission.ok) {
     return json({ error: submission.error }, 400);
   }
-  const { gameId, mode, total } = submission.value;
+  const { gameId, mode, diceInputMode, total } = submission.value;
+  if (diceInputMode === "Physical" && !canUsePhysicalDiceCamera(user.id, env)) {
+    return json({ error: "feature_unavailable" }, 403);
+  }
 
   const now = Date.now();
   const recent = await env.DB.prepare("SELECT COUNT(*) AS n FROM scores WHERE user_id = ?1 AND played_at > ?2")

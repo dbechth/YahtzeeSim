@@ -246,6 +246,7 @@ public class ReplayTests
                 gameId,
                 seq,
                 "FullSheet",
+                nameof(DiceInputMode.Virtual),
                 action,
                 1_000_000 + seq,
                 turn,

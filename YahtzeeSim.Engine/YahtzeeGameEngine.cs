@@ -20,6 +20,7 @@ public sealed class YahtzeeGameEngine
     public List<DieState> Dice { get; private set; } = [];
     public List<GameCardState> Cards { get; private set; } = [];
     public GameMode Mode { get; private set; } = GameMode.Single;
+    public DiceInputMode DiceInputMode { get; private set; } = DiceInputMode.Virtual;
     public int RollCount { get; private set; }
     public bool FullSheetYahtzeeBonusEnabled { get; private set; }
 
@@ -62,12 +63,13 @@ public sealed class YahtzeeGameEngine
     public YahtzeeGameEngine(Random? random = null)
     {
         _random = random ?? new Random();
-        Reset(GameMode.Single);
+        Reset(GameMode.Single, DiceInputMode.Virtual);
     }
 
-    public void Reset(GameMode mode)
+    public void Reset(GameMode mode, DiceInputMode inputMode = DiceInputMode.Virtual)
     {
         Mode = mode;
+        DiceInputMode = inputMode;
         RollCount = 0;
         FullSheetYahtzeeBonusEnabled = true;
         GameId = Guid.NewGuid();
@@ -84,14 +86,14 @@ public sealed class YahtzeeGameEngine
     }
 
     /// <summary>Starts a new game for a challenge. Challenge ids are short URL-safe tokens; anything else is refused.</summary>
-    public bool StartChallenge(GameMode mode, string challengeId)
+    public bool StartChallenge(GameMode mode, string challengeId, DiceInputMode inputMode = DiceInputMode.Virtual)
     {
         if (!IsChallengeId(challengeId))
         {
             return false;
         }
 
-        Reset(mode);
+        Reset(mode, inputMode);
         ChallengeId = challengeId;
         return true;
     }
@@ -111,7 +113,7 @@ public sealed class YahtzeeGameEngine
 
     public bool ToggleHold(int dieId)
     {
-        if (RollCount <= 0 || AwaitingScoreSelection)
+        if (DiceInputMode == DiceInputMode.Physical || RollCount <= 0 || AwaitingScoreSelection)
         {
             return false;
         }
@@ -169,7 +171,7 @@ public sealed class YahtzeeGameEngine
 
     public bool RollDice()
     {
-        if (!CanRoll)
+        if (DiceInputMode != DiceInputMode.Virtual || !CanRoll)
         {
             return false;
         }
@@ -184,6 +186,51 @@ public sealed class YahtzeeGameEngine
 
         RollCount++;
 
+        if (AwaitingScoreSelection)
+        {
+            foreach (var die in Dice)
+            {
+                die.IsHeld = true;
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>Commits one stable physical roll. Held dice retain their prior values and all values are validated.</summary>
+    public bool TryApplyPhysicalRoll(IReadOnlyList<int> values, IReadOnlyList<bool> held)
+    {
+        if (DiceInputMode != DiceInputMode.Physical
+            || !CanRoll
+            || values == null
+            || held == null
+            || values.Count != DiceInGame
+            || held.Count != DiceInGame
+            || values.Any(v => v is < 1 or > 6))
+        {
+            return false;
+        }
+
+        if (RollCount == 0 && held.Any(h => h))
+        {
+            return false;
+        }
+
+        for (int i = 0; i < DiceInGame; i++)
+        {
+            if (held[i] && Dice[i].Value != values[i])
+            {
+                return false;
+            }
+        }
+
+        for (int i = 0; i < DiceInGame; i++)
+        {
+            Dice[i].Value = values[i];
+            Dice[i].IsHeld = held[i];
+        }
+
+        RollCount++;
         if (AwaitingScoreSelection)
         {
             foreach (var die in Dice)
@@ -349,6 +396,7 @@ public sealed class YahtzeeGameEngine
     {
         if (snapshot == null
             || !Enum.IsDefined(snapshot.Mode)
+            || !Enum.IsDefined(snapshot.DiceInputMode)
             || snapshot.RollCount < 0
             || snapshot.RollCount > RollsPerTurn
             || snapshot.Dice == null
@@ -398,6 +446,7 @@ public sealed class YahtzeeGameEngine
         {
             RollCount = RollCount,
             Mode = Mode,
+            DiceInputMode = DiceInputMode,
             FullSheetYahtzeeBonusEnabled = FullSheetYahtzeeBonusEnabled,
             Dice = Dice.Select(d => new DieState { Id = d.Id, Value = d.Value, IsHeld = d.IsHeld }).ToList(),
             Cards = Cards.Select(c => c.Clone()).ToList()
@@ -408,6 +457,7 @@ public sealed class YahtzeeGameEngine
     {
         RollCount = snapshot.RollCount;
         Mode = snapshot.Mode;
+        DiceInputMode = snapshot.DiceInputMode;
         FullSheetYahtzeeBonusEnabled = snapshot.FullSheetYahtzeeBonusEnabled;
         Dice = snapshot.Dice.Select(d => new DieState { Id = d.Id, Value = d.Value, IsHeld = d.IsHeld }).ToList();
         Cards = snapshot.Cards.Select(c => c.Clone()).ToList();

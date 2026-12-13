@@ -221,6 +221,7 @@ public sealed class BotSimulator(SheetEvaluator evaluator)
                 gameId!,
                 seq,
                 "FullSheet",
+                nameof(DiceInputMode.Virtual),
                 action,
                 1_000_000L + seq * 1000L,
                 turn,

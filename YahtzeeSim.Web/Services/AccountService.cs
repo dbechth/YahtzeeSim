@@ -28,13 +28,14 @@ public sealed class AccountService(HttpClient http, IJSRuntime js)
 {
     private const string ProfileKey = "yahtzeesim.account";
 
-    private sealed record Profile(string Id, string? Nickname);
+    private sealed record Profile(string Id, string? Nickname, bool PhysicalDiceCamera = false);
 
-    private sealed record MeResponse(string? Id, string? Nickname);
+    private sealed record MeResponse(string? Id, string? Nickname, bool PhysicalDiceCamera = false);
 
     public AccountState State { get; private set; } = AccountState.Loading;
     public string? UserId { get; private set; }
     public string? Nickname { get; private set; }
+    public bool PhysicalDiceCameraEnabled { get; private set; }
 
     /// <summary>True when the profile came from the device cache because the server could not be reached.</summary>
     public bool IsOffline { get; private set; }
@@ -59,7 +60,7 @@ public sealed class AccountService(HttpClient http, IJSRuntime js)
                 var me = await response.Content.ReadFromJsonAsync<MeResponse>();
                 if (!string.IsNullOrEmpty(me?.Id))
                 {
-                    await SetSignedInAsync(me.Id, me.Nickname, offline: false);
+                    await SetSignedInAsync(me.Id, me.Nickname, me.PhysicalDiceCamera, offline: false);
                     return;
                 }
             }
@@ -78,7 +79,7 @@ public sealed class AccountService(HttpClient http, IJSRuntime js)
         var cached = await LoadProfileAsync();
         if (cached != null)
         {
-            await SetSignedInAsync(cached.Id, cached.Nickname, offline: true);
+            await SetSignedInAsync(cached.Id, cached.Nickname, cached.PhysicalDiceCamera, offline: true);
         }
         else
         {
@@ -136,11 +137,12 @@ public sealed class AccountService(HttpClient http, IJSRuntime js)
     private static bool IsJson(HttpResponseMessage response) =>
         response.Content.Headers.ContentType?.MediaType == "application/json";
 
-    private async Task SetSignedInAsync(string id, string? nickname, bool offline)
+    private async Task SetSignedInAsync(string id, string? nickname, bool physicalDiceCamera, bool offline)
     {
         State = AccountState.SignedIn;
         UserId = id;
         Nickname = nickname;
+        PhysicalDiceCameraEnabled = physicalDiceCamera;
         IsOffline = offline;
         ServerUnreachable = false;
         await SaveProfileAsync();
@@ -152,6 +154,7 @@ public sealed class AccountService(HttpClient http, IJSRuntime js)
         State = AccountState.SignedOut;
         UserId = null;
         Nickname = null;
+        PhysicalDiceCameraEnabled = false;
         IsOffline = false;
         ServerUnreachable = unreachable;
         try
@@ -183,7 +186,10 @@ public sealed class AccountService(HttpClient http, IJSRuntime js)
     {
         try
         {
-            await js.InvokeVoidAsync("localStorage.setItem", ProfileKey, JsonSerializer.Serialize(new Profile(UserId!, Nickname)));
+            await js.InvokeVoidAsync(
+                "localStorage.setItem",
+                ProfileKey,
+                JsonSerializer.Serialize(new Profile(UserId!, Nickname, PhysicalDiceCameraEnabled)));
         }
         catch (JSException)
         {

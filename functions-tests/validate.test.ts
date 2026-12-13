@@ -25,6 +25,18 @@ describe("validateActionBatch", () => {
       expect(result.value.actions[0]).toMatchObject({ type: "Roll", dieId: null, category: null, bonus: 0 });
       expect(result.value.actions[1]).toMatchObject({ type: "Hold", dieId: 2 });
       expect(result.value.actions[2]).toMatchObject({ type: "Score", category: "Chance", points: 20, bonus: 0 });
+      expect(result.value.diceInputMode).toBe("Virtual");
+    }
+  });
+
+  it("accepts an explicit physical dice mode", () => {
+    const result = validateActionBatch(
+      { gameId, mode: "Single", diceInputMode: "Physical", actions: [roll] },
+      now,
+    );
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.value.diceInputMode).toBe("Physical");
     }
   });
 
@@ -75,6 +87,7 @@ describe("validateActionBatch", () => {
     [null],
     [{ gameId: "nope", mode: "Single", actions: [roll] }],
     [{ gameId, mode: "Triple", actions: [roll] }],
+    [{ gameId, mode: "Single", diceInputMode: "Cloud", actions: [roll] }],
     [{ gameId, mode: "Single", actions: [] }],
     [{ gameId, mode: "Single", actions: "roll" }],
     [{ gameId, mode: "Single" }],
@@ -92,7 +105,10 @@ describe("validateActionBatch", () => {
 describe("validateScoreSubmission", () => {
   it("accepts a valid submission and lower-cases the game id", () => {
     const result = validateScoreSubmission({ gameId: gameId.toUpperCase(), mode: "Single", total: 250 });
-    expect(result).toEqual({ ok: true, value: { gameId, mode: "Single", total: 250 } });
+    expect(result).toEqual({
+      ok: true,
+      value: { gameId, mode: "Single", diceInputMode: "Virtual", total: 250 },
+    });
   });
 
   it("accepts the exact maximum for each mode", () => {
@@ -113,6 +129,7 @@ describe("validateScoreSubmission", () => {
     ["text"],
     [{ gameId: "nope", mode: "Single", total: 10 }],
     [{ gameId, mode: "Triple", total: 10 }],
+    [{ gameId, mode: "Single", diceInputMode: "Cloud", total: 10 }],
     [{ gameId, mode: "Single", total: -1 }],
     [{ gameId, mode: "Single", total: 10.5 }],
     [{ gameId, mode: "Single", total: "10" }],

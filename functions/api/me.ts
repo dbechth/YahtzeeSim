@@ -1,10 +1,17 @@
 import { getSessionUser, isSafeMutation, json } from "../_lib/http";
+import { canUsePhysicalDiceCamera } from "../_lib/features";
 import type { Env } from "../_lib/providers";
 import { validateNickname } from "../_lib/validate";
 
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const user = await getSessionUser(request, env);
-  return user ? json({ id: user.id, nickname: user.nickname }) : json({ error: "unauthorized" }, 401);
+  return user
+    ? json({
+        id: user.id,
+        nickname: user.nickname,
+        physicalDiceCamera: canUsePhysicalDiceCamera(user.id, env),
+      })
+    : json({ error: "unauthorized" }, 401);
 };
 
 export const onRequestPut: PagesFunction<Env> = async ({ request, env }) => {

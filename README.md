@@ -43,6 +43,16 @@ The optional seasonal layer is controlled by the `enabled`, `snow`, and `elves` 
 
 Seasonal visuals live in `css/seasonal-christmas.css`, with a matching `manifest.christmas.webmanifest`. Add the next season by defining another theme in the same JavaScript configuration and stylesheet rather than replacing the base palette.
 
+### Physical dice camera
+
+New games can use either virtual dice or physical dice. Physical mode is an optional, locked choice for that game and
+uses the browser camera to identify five standard pip dice, wait for a stable roll, and leave stationary dice held.
+Uncertain or missing dice require correction or a reroll, and the app never scores automatically.
+
+Camera processing is performed with Canvas in the browser. Frames and images are not uploaded or persisted. Physical
+mode also provides manual entry when camera permission or hardware is unavailable. The dice input mode is included in
+saved games and action exports so physical and virtual strategy can be compared.
+
 For sharing outside your local network, deploy `YahtzeeSim.Web` to a host like:
 
 - GitHub Pages

@@ -67,6 +67,19 @@ public class PersistenceAndProbabilityTests
     }
 
     [Fact]
+    public void Save_PreservesPhysicalDiceMode()
+    {
+        var engine = NewGame(inputMode: DiceInputMode.Physical);
+        Assert.True(engine.TryApplyPhysicalRoll([2, 2, 4, 5, 6], [false, false, false, false, false]));
+
+        var restored = NewGame();
+        Assert.True(restored.TryLoad(engine.Serialize()));
+
+        Assert.Equal(DiceInputMode.Physical, restored.DiceInputMode);
+        Assert.Equal(1, restored.RollCount);
+    }
+
+    [Fact]
     public void LegacySave_DoesNotEnableFullSheetYahtzeeBonuses()
     {
         var engine = NewGame(GameMode.FullSheet);

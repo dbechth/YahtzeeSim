@@ -1,0 +1,199 @@
+.physical-camera {
+    margin: 0 0 0.65rem;
+    overflow: hidden;
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    border-radius: 14px;
+    background: rgba(0, 0, 0, 0.23);
+}
+
+.camera-heading {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.6rem;
+    padding: 0.65rem 0.7rem 0.5rem;
+}
+
+.camera-eyebrow {
+    display: block;
+    font-size: 0.58rem;
+    font-weight: 800;
+    letter-spacing: 0.13em;
+    text-transform: uppercase;
+    color: #b8ddc8;
+}
+
+.camera-heading h2 {
+    margin: 0.05rem 0 0;
+    font-size: 0.95rem;
+}
+
+.camera-state {
+    flex: none;
+    padding: 0.2rem 0.55rem;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.1);
+    font-size: 0.65rem;
+    font-weight: 800;
+}
+
+.camera-state-stable {
+    color: #082f1b;
+    background: #a7efbd;
+}
+
+.camera-state-uncertain,
+.camera-state-incomplete {
+    color: #4b2e00;
+    background: #ffd889;
+}
+
+.camera-state-error {
+    color: #4a0c0c;
+    background: #ffb4b4;
+}
+
+.camera-stage {
+    position: relative;
+    min-height: 11rem;
+    overflow: hidden;
+    background: #081d19;
+}
+
+.camera-video {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    opacity: 0;
+    pointer-events: none;
+}
+
+.camera-canvas {
+    display: block;
+    width: 100%;
+    aspect-ratio: 16 / 9;
+    object-fit: cover;
+}
+
+.camera-guide {
+    position: absolute;
+    inset: 8%;
+    border: 1px solid rgba(255, 255, 255, 0.34);
+    border-radius: 10px;
+    pointer-events: none;
+}
+
+.camera-empty {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-content: center;
+    justify-items: center;
+    gap: 0.35rem;
+    padding: 1rem;
+    text-align: center;
+    background: linear-gradient(145deg, rgba(5, 29, 23, 0.96), rgba(18, 65, 52, 0.94));
+}
+
+.camera-empty > span {
+    font-size: 2rem;
+}
+
+.camera-empty p,
+.camera-message,
+.manual-dice p {
+    margin: 0;
+    font-size: 0.72rem;
+    line-height: 1.35;
+}
+
+.camera-empty button,
+.camera-actions button,
+.manual-dice button {
+    min-height: 2.5rem;
+    padding: 0.4rem 0.7rem;
+    border: 1px solid rgba(255, 255, 255, 0.3);
+    border-radius: 9px;
+    background: rgba(255, 255, 255, 0.12);
+    color: #ffffff;
+    font-weight: 750;
+}
+
+.camera-empty button,
+.camera-actions button.primary,
+.manual-dice button.primary {
+    border-color: #a7efbd;
+    background: #a7efbd;
+    color: #12392a;
+}
+
+.camera-message {
+    min-height: 2.4em;
+    padding: 0.55rem 0.7rem 0.2rem;
+    color: #d8ede1;
+}
+
+.camera-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+    padding: 0.35rem 0.7rem 0.7rem;
+}
+
+.camera-actions button {
+    flex: 1 1 auto;
+    font-size: 0.68rem;
+}
+
+.camera-actions button:disabled {
+    opacity: 0.45;
+}
+
+.manual-dice {
+    padding: 0.65rem 0.7rem 0.75rem;
+    border-top: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.manual-dice-grid {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 0.35rem;
+    margin: 0.55rem 0;
+}
+
+.manual-dice-grid label {
+    display: grid;
+    gap: 0.25rem;
+    color: #d8ede1;
+    font-size: 0.65rem;
+    font-weight: 700;
+}
+
+.manual-dice-grid select {
+    width: 100%;
+    min-height: 2.2rem;
+    border-radius: 7px;
+}
+
+.manual-held {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.2rem;
+    font-weight: 500;
+    line-height: 1.1;
+}
+
+.manual-held input {
+    flex: none;
+}
+
+@media (min-width: 900px) {
+    .camera-stage {
+        max-height: 15rem;
+    }
+
+    .camera-canvas {
+        height: 15rem;
+        object-fit: cover;
+    }
+}

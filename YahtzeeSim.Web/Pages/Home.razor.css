@@ -854,6 +854,48 @@ button:disabled {
     flex-wrap: wrap;
 }
 
+.game-mode-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.6rem;
+}
+
+.game-mode-grid button {
+    display: grid;
+    gap: 0.2rem;
+    min-height: 4.5rem;
+    padding: 0.75rem;
+    border: 1px solid rgba(31, 111, 95, 0.3);
+    border-radius: 12px;
+    background: #f8fbf9;
+    color: var(--forest-dark);
+}
+
+.game-mode-grid button:hover,
+.game-mode-grid button:focus-visible {
+    border-color: var(--forest);
+    background: #e8f7ee;
+}
+
+.game-mode-grid strong {
+    font-family: Georgia, "Times New Roman", serif;
+    font-size: 1rem;
+}
+
+.game-mode-grid span {
+    font-size: 0.72rem;
+}
+
+.physical-turn-note {
+    padding: 0.55rem 0.7rem;
+    border-radius: 10px;
+    background: rgba(255, 255, 255, 0.1);
+    color: #d8ede1;
+    font-size: 0.72rem;
+    font-weight: 700;
+    text-align: center;
+}
+
 .wheel-wrap {
     display: flex;
     justify-content: center;

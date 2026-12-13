@@ -1,0 +1,301 @@
+@implements IDisposable
+@inject IJSRuntime JS
+
+<section class="physical-camera" aria-labelledby="camera-title">
+    <div class="camera-heading">
+        <div>
+            <span class="camera-eyebrow">On-device vision</span>
+            <h2 id="camera-title">Physical dice camera</h2>
+        </div>
+        <span class="camera-state camera-state-@_state">@_stateLabel</span>
+    </div>
+
+    <div class="camera-stage">
+        <video @ref="_video" class="camera-video" autoplay muted playsinline aria-label="Physical dice camera preview"></video>
+        <canvas @ref="_canvas" class="camera-canvas" aria-hidden="true"></canvas>
+        <div class="camera-guide" aria-hidden="true"></div>
+        @if (!_cameraStarted)
+        {
+            <div class="camera-empty">
+                <span aria-hidden="true">&#127922;</span>
+                <p>Place all five standard pip dice inside the guide.</p>
+                <button type="button" @onclick="StartAsync">Enable camera</button>
+            </div>
+        }
+    </div>
+
+    <p class="camera-message" role="status" aria-live="polite">@_message</p>
+
+    <div class="camera-actions">
+        <button type="button" disabled="@(!_cameraStarted)" @onclick="ReframeAsync">Reframe camera</button>
+        <button type="button" disabled="@(!_cameraStarted)" @onclick="TogglePauseAsync">@(_paused ? "Resume" : "Pause")</button>
+        <button type="button" @onclick="ToggleManualAsync">@(_showManual ? "Hide manual entry" : "Enter dice manually")</button>
+        @if (_hasCandidate && _state != "stable")
+        {
+            <button type="button" class="primary" @onclick="OpenCorrection">Correct detected dice</button>
+        }
+    </div>
+
+    @if (_showManual)
+    {
+        <div class="manual-dice" aria-label="Manual physical dice entry">
+            <p>@ManualInstructions</p>
+            <div class="manual-dice-grid">
+                @for (int i = 0; i < _manualValues.Length; i++)
+                {
+                    var index = i;
+                    <label>
+                        <span>Die @(i + 1)</span>
+                        <select value="@_manualValues[index]" @onchange="e => SetManualValue(index, e)">
+                            @for (int value = 1; value <= 6; value++)
+                            {
+                                <option value="@value">@value</option>
+                            }
+                        </select>
+                        @if (RollCount > 0)
+                        {
+                            <span class="manual-held">
+                                <input type="checkbox" checked="@_manualHeld[index]" @onchange="e => SetManualHeld(index, e)" />
+                                Not rerolled
+                            </span>
+                        }
+                    </label>
+                }
+            </div>
+            <button type="button" class="primary" disabled="@(!CanCommitManual)" @onclick="CommitManualAsync">Use these dice</button>
+        </div>
+    }
+</section>
+
+@code {
+    [Parameter, EditorRequired]
+    public int RollCount { get; set; }
+
+    [Parameter, EditorRequired]
+    public int[] EngineValues { get; set; } = [0, 0, 0, 0, 0];
+
+    [Parameter, EditorRequired]
+    public EventCallback<PhysicalRollCandidate> RollDetected { get; set; }
+
+    private ElementReference _video;
+    private ElementReference _canvas;
+    private DotNetObjectReference<PhysicalDicePanel>? _self;
+    private bool _cameraStarted;
+    private bool _paused;
+    private bool _showManual;
+    private bool _hasCandidate;
+    private string _state = "idle";
+    private string _message = "Camera frames stay on this device and are never uploaded.";
+    private int _lastRollCount = -1;
+    private int[] _manualValues = [1, 2, 3, 4, 5];
+    private bool[] _manualHeld = [false, false, false, false, false];
+
+    private string _stateLabel => _state switch
+    {
+        "stable" => "Roll found",
+        "uncertain" => "Needs review",
+        "moving" => "Motion",
+        "incomplete" => "Looking",
+        "paused" => "Paused",
+        "error" => "Unavailable",
+        _ => "Ready"
+    };
+
+    private string ManualInstructions => RollCount == 0
+        ? "Choose the five values visible on the table."
+        : "Choose each final value and mark dice that were not rerolled.";
+
+    private bool CanCommitManual =>
+        RollCount < YahtzeeGameEngine.RollsPerTurn
+        && Enumerable.Range(0, YahtzeeGameEngine.DiceInGame)
+            .All(i => !_manualHeld[i] || _manualValues[i] == EngineValues[i]);
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (_lastRollCount == RollCount)
+        {
+            return;
+        }
+
+        int previous = _lastRollCount;
+        _lastRollCount = RollCount;
+        if (RollCount == 0)
+        {
+            _manualValues = [1, 2, 3, 4, 5];
+            _manualHeld = [false, false, false, false, false];
+        }
+        else if (previous == 0 || EngineValues.Any(v => v > 0))
+        {
+            _manualValues = EngineValues.Select(v => v is >= 1 and <= 6 ? v : 1).ToArray();
+        }
+
+        if (_cameraStarted)
+        {
+            try
+            {
+                await JS.InvokeVoidAsync("yahtzeeSimPhysicalDice.setTurnState", RollCount, EngineValues);
+            }
+            catch (JSException)
+            {
+            }
+        }
+    }
+
+    [JSInvokable]
+    public async Task OnCameraDetection(PhysicalRollCandidate candidate)
+    {
+        _state = candidate.State;
+        _message = candidate.Message;
+        _hasCandidate = candidate.Values.Length == YahtzeeGameEngine.DiceInGame;
+        if (_hasCandidate)
+        {
+            _manualValues = candidate.Values.Select(v => v is >= 1 and <= 6 ? v : 1).ToArray();
+            _manualHeld = candidate.Held.Take(YahtzeeGameEngine.DiceInGame).ToArray();
+        }
+
+        if (candidate.State == "stable" && !_paused && !_showManual)
+        {
+            await RollDetected.InvokeAsync(candidate);
+            await AcceptDetectedAsync(candidate.Values);
+        }
+
+        await InvokeAsync(StateHasChanged);
+    }
+
+    [JSInvokable]
+    public Task OnCameraError(string message)
+    {
+        _state = "error";
+        _message = message;
+        _cameraStarted = false;
+        _showManual = true;
+        return InvokeAsync(StateHasChanged);
+    }
+
+    private async Task StartAsync()
+    {
+        _self ??= DotNetObjectReference.Create(this);
+        try
+        {
+            string message = await JS.InvokeAsync<string>(
+                "yahtzeeSimPhysicalDice.start",
+                _video,
+                _canvas,
+                _self,
+                RollCount,
+                EngineValues);
+            _cameraStarted = true;
+            _state = "ready";
+            _message = message;
+        }
+        catch (JSException ex)
+        {
+            _state = "error";
+            _message = "The camera could not start. Use manual entry, or grant camera permission in browser settings.";
+            _showManual = true;
+            Console.Error.WriteLine(ex);
+        }
+    }
+
+    private async Task AcceptDetectedAsync(int[] values)
+    {
+        if (!_cameraStarted)
+        {
+            return;
+        }
+
+        try
+        {
+            await JS.InvokeVoidAsync("yahtzeeSimPhysicalDice.acceptRoll", values);
+        }
+        catch (JSException)
+        {
+            _state = "error";
+            _message = "Camera tracking stopped. Reframe the camera or use manual entry.";
+        }
+    }
+
+    private async Task ReframeAsync()
+    {
+        try
+        {
+            _message = await JS.InvokeAsync<string>("yahtzeeSimPhysicalDice.reframe");
+            _state = "ready";
+        }
+        catch (JSException ex)
+        {
+            _state = "error";
+            _message = ex.Message;
+        }
+    }
+
+    private async Task TogglePauseAsync()
+    {
+        _paused = !_paused;
+        if (_cameraStarted)
+        {
+            await JS.InvokeVoidAsync("yahtzeeSimPhysicalDice.setPaused", _paused);
+        }
+
+        _state = _paused ? "paused" : "ready";
+        _message = _paused ? "Detection paused." : "Watching for the next roll.";
+    }
+
+    private void ToggleManualAsync()
+    {
+        _showManual = !_showManual;
+        if (EngineValues.Any(v => v > 0))
+        {
+            _manualValues = EngineValues.Select(v => v is >= 1 and <= 6 ? v : 1).ToArray();
+            _manualHeld = [.. Enumerable.Repeat(false, YahtzeeGameEngine.DiceInGame)];
+        }
+    }
+
+    private void OpenCorrection()
+    {
+        _showManual = true;
+    }
+
+    private void SetManualValue(int index, ChangeEventArgs e)
+    {
+        if (int.TryParse(e.Value?.ToString(), out int value))
+        {
+            _manualValues[index] = Math.Clamp(value, 1, 6);
+        }
+    }
+
+    private void SetManualHeld(int index, ChangeEventArgs e)
+    {
+        _manualHeld[index] = e.Value is bool held && held;
+    }
+
+    private async Task CommitManualAsync()
+    {
+        if (!CanCommitManual)
+        {
+            _message = "A die marked not rerolled must keep its previous value.";
+            return;
+        }
+
+        var values = (int[])_manualValues.Clone();
+        var held = (bool[])_manualHeld.Clone();
+        await RollDetected.InvokeAsync(new PhysicalRollCandidate(
+            "stable",
+            values,
+            held,
+            [.. Enumerable.Repeat(1d, YahtzeeGameEngine.DiceInGame)],
+            "Values entered manually."));
+        await AcceptDetectedAsync(values);
+        _showManual = false;
+    }
+
+    public void Dispose()
+    {
+        if (_cameraStarted)
+        {
+            _ = JS.InvokeVoidAsync("yahtzeeSimPhysicalDice.stop");
+        }
+
+        _self?.Dispose();
+    }
+}

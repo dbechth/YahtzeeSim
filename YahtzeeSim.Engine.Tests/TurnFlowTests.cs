@@ -7,6 +7,32 @@ namespace YahtzeeSim.Engine.Tests;
 public class TurnFlowTests
 {
     [Fact]
+    public void PhysicalRoll_CommitsDetectedValuesAndHeldDice()
+    {
+        var engine = NewGame(inputMode: DiceInputMode.Physical);
+
+        Assert.True(engine.TryApplyPhysicalRoll([1, 2, 3, 4, 5], [false, false, false, false, false]));
+        Assert.True(engine.TryApplyPhysicalRoll([1, 2, 6, 4, 1], [true, true, false, true, false]));
+        Assert.Equal([1, 2, 6, 4, 1], engine.Dice.Select(d => d.Value));
+        Assert.Equal([true, true, false, true, false], engine.Dice.Select(d => d.IsHeld));
+        Assert.Equal(2, engine.RollCount);
+        Assert.False(engine.RollDice());
+        Assert.False(engine.ToggleHold(3));
+    }
+
+    [Fact]
+    public void PhysicalRoll_RejectsChangedHeldDieAndInvalidInput()
+    {
+        var engine = NewGame(inputMode: DiceInputMode.Physical);
+        Assert.True(engine.TryApplyPhysicalRoll([1, 2, 3, 4, 5], [false, false, false, false, false]));
+
+        Assert.False(engine.TryApplyPhysicalRoll([6, 2, 3, 4, 5], [true, false, false, false, false]));
+        Assert.False(engine.TryApplyPhysicalRoll([1, 2, 3, 4, 7], [false, false, false, false, false]));
+        Assert.False(engine.TryApplyPhysicalRoll([1, 2, 3], [false, false, false]));
+        Assert.Equal(1, engine.RollCount);
+    }
+
+    [Fact]
     public void NewGame_StartsBlank()
     {
         var engine = NewGame();

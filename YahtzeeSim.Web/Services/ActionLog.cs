@@ -39,7 +39,12 @@ public sealed record GameAction(
     int? Points,
     bool Bonus);
 
-public sealed record PendingAction(string UserId, Guid GameId, GameMode Mode, GameAction Action);
+public sealed record PendingAction(
+    string UserId,
+    Guid GameId,
+    GameMode Mode,
+    DiceInputMode DiceInputMode,
+    GameAction Action);
 
 /// <summary>
 /// Records every roll, hold press, score and undo for gameplay research. Actions are queued in localStorage and uploaded
@@ -92,7 +97,7 @@ public sealed class ActionLog(HttpClient http, IJSRuntime js, AccountService acc
                 bonus);
 
             var items = await LoadQueueAsync();
-            items.Add(new PendingAction(userId, engine.GameId, engine.Mode, action));
+            items.Add(new PendingAction(userId, engine.GameId, engine.Mode, engine.DiceInputMode, action));
             await SaveAsync(QueueKey, items);
             await SaveAsync(SequenceKey, new Sequence(engine.GameId, seq + 1));
         }
@@ -118,7 +123,11 @@ public sealed class ActionLog(HttpClient http, IJSRuntime js, AccountService acc
             {
                 foreach (var chunk in game.OrderBy(i => i.Action.Seq).Chunk(BatchSize))
                 {
-                    var outcome = await TryUploadAsync(game.Key, chunk[0].Mode, chunk.Select(c => c.Action).ToList());
+                    var outcome = await TryUploadAsync(
+                        game.Key,
+                        chunk[0].Mode,
+                        chunk[0].DiceInputMode,
+                        chunk.Select(c => c.Action).ToList());
                     if (outcome == UploadOutcome.Retry)
                     {
                         return;
@@ -152,11 +161,18 @@ public sealed class ActionLog(HttpClient http, IJSRuntime js, AccountService acc
         SessionExpired
     }
 
-    private async Task<UploadOutcome> TryUploadAsync(Guid gameId, GameMode mode, List<GameAction> actions)
+    private async Task<UploadOutcome> TryUploadAsync(
+        Guid gameId,
+        GameMode mode,
+        DiceInputMode diceInputMode,
+        List<GameAction> actions)
     {
         try
         {
-            using var response = await http.PostAsJsonAsync("api/actions", new { gameId, mode = mode.ToString(), actions }, WebJson);
+            using var response = await http.PostAsJsonAsync(
+                "api/actions",
+                new { gameId, mode = mode.ToString(), diceInputMode = diceInputMode.ToString(), actions },
+                WebJson);
             if (response.StatusCode == HttpStatusCode.Unauthorized)
             {
                 return UploadOutcome.SessionExpired;

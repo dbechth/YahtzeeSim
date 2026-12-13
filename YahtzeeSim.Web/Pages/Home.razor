@@ -96,10 +96,20 @@
     }
     else
     {
+    @if (_isGameStarted && _engine.DiceInputMode == DiceInputMode.Physical)
+    {
+        <PhysicalDicePanel
+            RollCount="_engine.RollCount"
+            EngineValues="_engine.Dice.Select(d => d.Value).ToArray()"
+            RollDetected="PhysicalRollDetectedAsync" />
+    }
     <section class="dice-row" aria-label="Dice">
         @foreach (var (die, index) in _engine.Dice.Select((d, i) => (d, i)))
         {
-            bool canHold = _isGameStarted && _engine.RollCount > 0 && !_engine.AwaitingScoreSelection;
+            bool canHold = _isGameStarted
+                && _engine.DiceInputMode == DiceInputMode.Virtual
+                && _engine.RollCount > 0
+                && !_engine.AwaitingScoreSelection;
             bool shownHeld = IsShownHeld(die);
             <button
                 type="button"
@@ -124,18 +134,25 @@
     }
 
     <section class="action-row" aria-label="Turn controls">
-        <button
-            type="button"
-            class="roll"
-            disabled="@(!_isGameStarted || !_engine.CanRoll)"
-            @onpointerdown="RollButtonPressed"
-            @onpointerup="RollButtonReleased"
-            @onpointerleave="RollButtonReleased"
-            @onpointercancel="RollButtonReleased"
-            @onclick="RollButtonClickedAsync">
-            <span>Roll</span>
-            <span class="keycap" aria-hidden="true">@(_isGameStarted ? _engine.RollCount : 0)/@YahtzeeGameEngine.RollsPerTurn</span>
-        </button>
+        @if (_engine.DiceInputMode == DiceInputMode.Virtual)
+        {
+            <button
+                type="button"
+                class="roll"
+                disabled="@(!_isGameStarted || !_engine.CanRoll)"
+                @onpointerdown="RollButtonPressed"
+                @onpointerup="RollButtonReleased"
+                @onpointerleave="RollButtonReleased"
+                @onpointercancel="RollButtonReleased"
+                @onclick="RollButtonClickedAsync">
+                <span>Roll</span>
+                <span class="keycap" aria-hidden="true">@(_isGameStarted ? _engine.RollCount : 0)/@YahtzeeGameEngine.RollsPerTurn</span>
+            </button>
+        }
+        else
+        {
+            <div class="physical-turn-note">The scorecard is ready after every detected roll.</div>
+        }
     </section>
    </div>
    <div class="card-panel">
@@ -320,10 +337,43 @@
 {
     <div class="overlay" @onkeydown="OnModePickerKeyDown">
         <div class="modal" role="dialog" aria-modal="true" aria-labelledby="mode-title" tabindex="-1" @ref="_dialogRef">
-            <h3 id="mode-title">Choose Game Mode</h3>
-            <div class="modal-actions mode-actions">
-                <button type="button" @onclick="() => SelectGameModeAsync(GameMode.Single)">Single</button>
-                <button type="button" @onclick="() => SelectGameModeAsync(GameMode.FullSheet)">Full Sheet</button>
+            <h3 id="mode-title">@(_pickerGameMode == null ? "Choose Game Mode" : "Choose Dice Mode")</h3>
+            <div class="game-mode-grid">
+                @if (_pickerGameMode == null)
+                {
+                    <button type="button" @onclick="() => SelectGameModeAsync(GameMode.Single, DiceInputMode.Virtual)">
+                        <strong>Single</strong><span>Virtual dice</span>
+                    </button>
+                    @if (Account.PhysicalDiceCameraEnabled)
+                    {
+                        <button type="button" @onclick="() => SelectGameModeAsync(GameMode.Single, DiceInputMode.Physical)">
+                            <strong>Single</strong><span>Physical camera</span>
+                        </button>
+                    }
+                    <button type="button" @onclick="() => SelectGameModeAsync(GameMode.FullSheet, DiceInputMode.Virtual)">
+                        <strong>Full Sheet</strong><span>Virtual dice</span>
+                    </button>
+                    @if (Account.PhysicalDiceCameraEnabled)
+                    {
+                        <button type="button" @onclick="() => SelectGameModeAsync(GameMode.FullSheet, DiceInputMode.Physical)">
+                            <strong>Full Sheet</strong><span>Physical camera</span>
+                        </button>
+                    }
+                }
+                else
+                {
+                    <button type="button" @onclick="() => SelectGameModeAsync(_pickerGameMode.Value, DiceInputMode.Virtual)">
+                        <strong>Virtual dice</strong><span>Use the in-app roll button</span>
+                    </button>
+                    @if (Account.PhysicalDiceCameraEnabled)
+                    {
+                        <button type="button" @onclick="() => SelectGameModeAsync(_pickerGameMode.Value, DiceInputMode.Physical)">
+                            <strong>Physical dice</strong><span>Track real dice with your camera</span>
+                        </button>
+                    }
+                }
+            </div>
+            <div class="modal-actions">
                 <button type="button" class="secondary" @onclick="CancelGameMode">Cancel</button>
             </div>
         </div>
@@ -471,6 +521,8 @@
     private string? _focusedDialog;
 
     private bool _showModePicker;
+    private GameMode? _pickerGameMode;
+    private string? _pickerChallengeId;
     private bool _showColorPicker;
     private bool _allowKeepCurrentColor;
     private string _colorPickerTitle = "Pick Pen Color";
@@ -568,16 +620,21 @@
                 "Play your challenge game",
                 "Your current game will be lost",
                 "Play",
-                () => StartChallengeGameAsync(mode, challenge.Id));
+                () =>
+                {
+                    OpenGameModePicker(mode, challenge.Id);
+                    return Task.CompletedTask;
+                });
             return Task.CompletedTask;
         }
 
-        return StartChallengeGameAsync(mode, challenge.Id);
+        OpenGameModePicker(mode, challenge.Id);
+        return Task.CompletedTask;
     }
 
-    private async Task StartChallengeGameAsync(GameMode mode, string challengeId)
+    private async Task StartChallengeGameAsync(GameMode mode, string challengeId, DiceInputMode inputMode)
     {
-        if (!_engine.StartChallenge(mode, challengeId))
+        if (!_engine.StartChallenge(mode, challengeId, inputMode))
         {
             return;
         }
@@ -802,7 +859,12 @@
             return false;
         }
 
-        bool uploaded = await Queue.SubmitAsync(_engine.GameId, _engine.Mode, total, _engine.ChallengeId);
+        bool uploaded = await Queue.SubmitAsync(
+            _engine.GameId,
+            _engine.Mode,
+            total,
+            _engine.ChallengeId,
+            _engine.DiceInputMode);
         string message = uploaded
             ? _engine.ChallengeId != null ? "Score added to the leaderboard and your challenge" : "Score added to the leaderboard"
             : "Score saved It will upload when you are back online";
@@ -820,7 +882,10 @@
 
     private int? TurnNumber => _isGameStarted ? _engine.TurnNumber : null;
 
-    private string ModeLabel => (_engine.Mode == GameMode.FullSheet ? "Full Sheet" : "Single") + (_engine.ChallengeId != null ? " challenge" : string.Empty);
+    private string ModeLabel =>
+        (_engine.Mode == GameMode.FullSheet ? "Full Sheet" : "Single")
+        + (_engine.DiceInputMode == DiceInputMode.Physical ? " · Camera" : string.Empty)
+        + (_engine.ChallengeId != null ? " challenge" : string.Empty);
 
     private (string Headline, string Detail) Status => GetStatus();
 
@@ -886,7 +951,9 @@
             string? saved = await JS.InvokeAsync<string?>("localStorage.getItem", SaveKey);
             if (!string.IsNullOrWhiteSpace(saved))
             {
-                if (new YahtzeeGameEngine().TryLoad(saved))
+                var savedEngine = new YahtzeeGameEngine();
+                if (savedEngine.TryLoad(saved)
+                    && (savedEngine.DiceInputMode != DiceInputMode.Physical || Account.PhysicalDiceCameraEnabled))
                 {
                     _pendingSaveJson = saved;
                     _showResumePrompt = true;
@@ -983,7 +1050,11 @@
     private async Task ResumeSavedGameAsync()
     {
         _showResumePrompt = false;
-        if (_pendingSaveJson != null && _engine.TryLoad(_pendingSaveJson))
+        var pendingEngine = new YahtzeeGameEngine();
+        if (_pendingSaveJson != null
+            && pendingEngine.TryLoad(_pendingSaveJson)
+            && (pendingEngine.DiceInputMode != DiceInputMode.Physical || Account.PhysicalDiceCameraEnabled)
+            && _engine.TryLoad(_pendingSaveJson))
         {
             _isGameStarted = true;
             _noticeText = string.Empty;
@@ -1011,13 +1082,13 @@
                 "New Game",
                 () =>
                 {
-                    _showModePicker = true;
+                    OpenGameModePicker();
                     return Task.CompletedTask;
                 });
             return;
         }
 
-        _showModePicker = true;
+        OpenGameModePicker();
     }
 
     private async Task AcceptConfirmAsync()
@@ -1038,6 +1109,8 @@
     private void CancelGameMode()
     {
         _showModePicker = false;
+        _pickerGameMode = null;
+        _pickerChallengeId = null;
     }
 
     private void OnConfirmKeyDown(KeyboardEventArgs e)
@@ -1084,10 +1157,33 @@
         }
     }
 
-    private async Task SelectGameModeAsync(GameMode mode)
+    private void OpenGameModePicker(GameMode? fixedMode = null, string? challengeId = null)
     {
+        _pickerGameMode = fixedMode;
+        _pickerChallengeId = challengeId;
+        _showModePicker = true;
+    }
+
+    private async Task SelectGameModeAsync(GameMode mode, DiceInputMode inputMode)
+    {
+        if (inputMode == DiceInputMode.Physical && !Account.PhysicalDiceCameraEnabled)
+        {
+            _noticeText = "Physical dice camera is not available for this account";
+            _showModePicker = false;
+            return;
+        }
+
         _showModePicker = false;
-        _engine.Reset(mode);
+        string? challengeId = _pickerChallengeId;
+        _pickerGameMode = null;
+        _pickerChallengeId = null;
+        if (challengeId != null)
+        {
+            await StartChallengeGameAsync(mode, challengeId, inputMode);
+            return;
+        }
+
+        _engine.Reset(mode, inputMode);
         _isGameStarted = true;
         _noticeText = string.Empty;
         _announcement = $"New {ModeLabel} game started.";
@@ -1240,6 +1336,52 @@
             + (_engine.IsYahtzeeRolled ? " Yahtzee!" : string.Empty)
             + (_engine.IsJokerRoll ? " Joker roll." : string.Empty)
             + (_engine.IsFullSheetYahtzeeBonusRoll ? " Extra Yahtzee. Choose an open box for its normal score plus 100 bonus points, or scratch it for 100 bonus points." : string.Empty);
+        await RefreshOddsAfterRenderAsync();
+        if (_engine.IsYahtzeeRolled)
+        {
+            _ = ShowYahtzeeSplashAsync();
+        }
+
+        await PersistAsync();
+    }
+
+    private async Task PhysicalRollDetectedAsync(PhysicalRollCandidate candidate)
+    {
+        if (!_isGameStarted
+            || _engine.DiceInputMode != DiceInputMode.Physical
+            || candidate.Values.Length != YahtzeeGameEngine.DiceInGame
+            || candidate.Held.Length != YahtzeeGameEngine.DiceInGame)
+        {
+            return;
+        }
+
+        var beforeRoll = TurnState.Capture(_engine);
+        for (int i = 0; i < YahtzeeGameEngine.DiceInGame; i++)
+        {
+            if (candidate.Held[i] != _engine.Dice[i].IsHeld && _engine.RollCount > 0)
+            {
+                await Actions.RecordAsync(
+                    _engine,
+                    candidate.Held[i] ? GameActionType.Hold : GameActionType.Unhold,
+                    beforeRoll,
+                    dieId: i + 1);
+            }
+        }
+
+        if (!_engine.TryApplyPhysicalRoll(candidate.Values, candidate.Held))
+        {
+            _noticeText = "The detected roll could not be reconciled with the held dice. Reframe or correct the values.";
+            _announcement = _noticeText;
+            StateHasChanged();
+            return;
+        }
+
+        await Actions.RecordAsync(_engine, GameActionType.Roll, TurnState.Capture(_engine));
+        _noticeText = candidate.Message.StartsWith("Values entered", StringComparison.Ordinal)
+            ? "Physical dice entered manually."
+            : string.Empty;
+        _announcement = $"Physical roll {_engine.RollCount} detected. Dice: {string.Join(", ", _engine.Dice.Select(d => d.Value))}."
+            + (_engine.IsYahtzeeRolled ? " Yahtzee!" : string.Empty);
         await RefreshOddsAfterRenderAsync();
         if (_engine.IsYahtzeeRolled)
         {
@@ -1430,7 +1572,9 @@
 
         if (_engine.RollCount == 0)
         {
-            return ("Ready to roll", "Roll up to three times then score one open box");
+            return _engine.DiceInputMode == DiceInputMode.Physical
+                ? ("Ready for physical dice", "Roll all five dice inside the camera guide")
+                : ("Ready to roll", "Roll up to three times then score one open box");
         }
 
         string headline = $"Roll {_engine.RollCount} of {YahtzeeGameEngine.RollsPerTurn}";
@@ -1444,7 +1588,13 @@
             return (headline, "Extra Yahtzee Score an open box normally or scratch it, plus 100 bonus points");
         }
 
-        return (headline, _engine.AwaitingScoreSelection ? "Choose a score" : "Choose a score or hold dice and roll again");
+        return (
+            headline,
+            _engine.AwaitingScoreSelection
+                ? "Choose a score"
+                : _engine.DiceInputMode == DiceInputMode.Physical
+                    ? "Choose a score or reroll the dice that are not held"
+                    : "Choose a score or hold dice and roll again");
     }
 
     private static readonly string[] FaceNames = ["", "one", "two", "three", "four", "five", "six"];
