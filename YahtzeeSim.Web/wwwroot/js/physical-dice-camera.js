@@ -351,20 +351,20 @@ window.yahtzeeSimPhysicalDice = (function () {
         return blobs;
     }
 
-    function globalPipCandidates(gray) {
+    function globalPipCandidates(gray, lightMask) {
         const roi = roiBounds();
         const mask = new Uint8Array(gray.length);
         const visited = new Uint8Array(gray.length);
         for (let y = roi.top; y < roi.bottom; y++) {
             for (let x = roi.left; x < roi.right; x++) {
                 const index = y * width + x;
-                mask[index] = gray[index] <= 55 ? 1 : 0;
+                mask[index] = gray[index] <= 78 ? 1 : 0;
             }
         }
 
         const queue = new Int32Array(gray.length);
         const blobs = [];
-        const minArea = 4;
+        const minArea = 2;
         const maxArea = Math.max(100, Math.round(Math.min(width, height) * 0.24));
         for (let y = roi.top; y < roi.bottom; y++) {
             for (let x = roi.left; x < roi.right; x++) {
@@ -418,8 +418,8 @@ window.yahtzeeSimPhysicalDice = (function () {
             }
         }
 
-        const maxPipSpacing = clamp(Math.min(width, height) * 0.1, 34, 58);
-        const maxGroupSpan = maxPipSpacing * 0.95;
+        const maxPipSpacing = clamp(Math.min(width, height) * 0.055, 13, 30);
+        const maxGroupSpan = maxPipSpacing * 1.08;
         const used = new Uint8Array(blobs.length);
         const candidates = [];
         for (let seed = 0; seed < blobs.length; seed++) {
@@ -469,7 +469,7 @@ window.yahtzeeSimPhysicalDice = (function () {
                 continue;
             }
 
-            const padding = Math.max(12, maxPipSpacing * 0.38);
+            const padding = Math.max(9, maxPipSpacing * 0.48);
             const ySpan = maxY - minY;
             const topFacePoints = points.filter(point =>
                 point.y <= minY + Math.max(18, ySpan * 0.66)
@@ -481,6 +481,16 @@ window.yahtzeeSimPhysicalDice = (function () {
             const y = Math.max(roi.top, Math.floor(minY - padding));
             const w = Math.min(roi.right - x, Math.ceil(maxX - minX + padding * 2));
             const h = Math.min(roi.bottom - y, Math.ceil(maxY - minY + padding * 2));
+            let whitePixels = 0;
+            for (let py = y; py < y + h; py++) {
+                for (let px = x; px < x + w; px++) {
+                    whitePixels += lightMask[py * width + px];
+                }
+            }
+            const whiteFraction = whitePixels / Math.max(1, w * h);
+            if (whiteFraction < 0.18) {
+                continue;
+            }
             candidates.push({
                 x,
                 y,
@@ -493,7 +503,7 @@ window.yahtzeeSimPhysicalDice = (function () {
                 aspect: w / h,
                 light: true,
                 value,
-                confidence: value <= 6 ? 0.68 : 0,
+                confidence: value <= 6 ? Math.min(0.88, 0.68 + whiteFraction * 0.32) : 0,
                 threshold: 55,
                 pipBased: true
             });
@@ -520,10 +530,6 @@ window.yahtzeeSimPhysicalDice = (function () {
             .sort((a, b) => Number(Boolean(b.pipBased)) - Number(Boolean(a.pipBased)) || b.area - a.area)) {
             const overlapIndex = selected.findIndex(existing => overlapRatio(existing, candidate) > 0.16);
             if (overlapIndex >= 0) {
-                const existing = selected[overlapIndex];
-                if (existing.pipBased && !candidate.pipBased) {
-                    selected[overlapIndex] = candidate;
-                }
                 continue;
             }
             selected.push(candidate);
@@ -604,18 +610,16 @@ window.yahtzeeSimPhysicalDice = (function () {
                 confidence: clamp(shapeConfidence + pipConfidence, 0, 1)
             };
         });
-        const pipCandidates = globalPipCandidates(gray).filter(candidate => candidate.area >= 2400);
-        const raw = suppressDuplicateComponents(shapeCandidates.concat(pipCandidates)).map(die => {
-            if (!die.pipBased) {
-                return die;
-            }
-
-            const facePips = pipBlobs(gray, die);
-            if (facePips.length < 1 || facePips.length > 6) {
-                return die;
-            }
-            return { ...die, value: facePips.length };
-        });
+        const roi = roiBounds();
+        const frameArea = (roi.right - roi.left) * (roi.bottom - roi.top);
+        const pipCandidates = globalPipCandidates(gray, lightMask).filter(candidate =>
+            candidate.area >= Math.max(300, frameArea * 0.0015)
+            && candidate.area <= frameArea * 0.04);
+        const readableBodies = suppressDuplicateComponents(shapeCandidates)
+            .filter(die => die.value >= 1 && die.value <= 6);
+        const raw = readableBodies.length >= 5
+            ? readableBodies
+            : suppressDuplicateComponents(pipCandidates);
         lastCandidates = raw;
         const readable = lastCandidates.filter(die => die.value >= 1 && die.value <= 6);
         const selected = chooseDice(readable);
@@ -802,8 +806,8 @@ window.yahtzeeSimPhysicalDice = (function () {
         }
 
         const scale = Math.min(1, maxProcessingDimension / Math.max(video.videoWidth, video.videoHeight));
-        width = Math.max(320, Math.round(video.videoWidth * scale));
-        height = Math.max(320, Math.round(video.videoHeight * scale));
+        width = Math.max(160, Math.round(video.videoWidth * scale));
+        height = Math.max(120, Math.round(video.videoHeight * scale));
         if (canvas.width !== width || canvas.height !== height) {
             canvas.width = width;
             canvas.height = height;
