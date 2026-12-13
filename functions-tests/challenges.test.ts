@@ -203,9 +203,49 @@ describe("list and unread", () => {
     mine = (await call(list, testEnv(db), request(doug, "GET", "/"))).body.challenges as { id: string; unread: boolean; players: number }[];
     expect(mine[0].unread).toBe(false);
 
-    await play(gaye, id, 1500);
+    const played = await play(gaye, id, 1500);
+    expect(played).toMatchObject({
+      status: 200,
+      body: { accepted: true, challenge: { recorded: true, reason: null } },
+    });
+    const timestamps = await db
+      .prepare(
+        `SELECT c.updated_at, p.seen_at
+         FROM challenges c
+         JOIN challenge_players p ON p.challenge_id = c.id
+         WHERE c.id = ?1 AND p.user_id = ?2`,
+      )
+      .bind(id, doug.id)
+      .first<{ updated_at: number; seen_at: number }>();
+    expect(timestamps).not.toBeNull();
+    expect(timestamps!.updated_at).toBeGreaterThan(timestamps!.seen_at);
     mine = (await call(list, testEnv(db), request(doug, "GET", "/"))).body.challenges as { id: string; unread: boolean; players: number }[];
     expect(mine[0].unread).toBe(true);
+  });
+
+  it("bumps unread changes even when two actions share the same millisecond", async () => {
+    const id = String((await newChallenge(gaye, ["Doug"])).body.id);
+    const initial = await db
+      .prepare("SELECT updated_at FROM challenges WHERE id = ?1")
+      .bind(id)
+      .first<{ updated_at: number }>();
+    expect(initial).not.toBeNull();
+
+    await db
+      .prepare("UPDATE challenge_players SET seen_at = ?2 WHERE challenge_id = ?1 AND user_id = ?3")
+      .bind(id, initial!.updated_at, doug.id)
+      .run();
+    const entry = await recordEntry(
+      db,
+      { id: gaye.id, nickname: gaye.nickname },
+      id,
+      { gameId: gameId(), mode: "FullSheet", total: 1500 },
+      initial!.updated_at,
+    );
+    expect(entry.recorded).toBe(true);
+
+    const summary = (await call(list, testEnv(db), request(doug, "GET", "/"))).body.challenges as { unread: boolean }[];
+    expect(summary[0].unread).toBe(true);
   });
 
   it("searches other players by nickname", async () => {

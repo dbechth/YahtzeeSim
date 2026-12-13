@@ -172,7 +172,15 @@ export async function invitePlayers(
           )
           .bind(challengeId, u.id, now),
       ),
-      db.prepare("UPDATE challenges SET updated_at = ?2 WHERE id = ?1").bind(challengeId, now),
+      db.prepare(
+        `UPDATE challenges
+         SET updated_at = MAX(
+           ?2,
+           updated_at + 1,
+           COALESCE((SELECT MAX(seen_at) + 1 FROM challenge_players WHERE challenge_id = ?1), 1)
+         )
+         WHERE id = ?1`,
+      ).bind(challengeId, now),
     ]);
   }
 
@@ -218,7 +226,15 @@ export async function joinByToken(
          ON CONFLICT (challenge_id, user_id) DO UPDATE SET left_at = NULL, joined_at = excluded.joined_at`,
       )
       .bind(challenge.id, userId, now),
-    db.prepare("UPDATE challenges SET updated_at = ?2 WHERE id = ?1").bind(challenge.id, now),
+    db.prepare(
+      `UPDATE challenges
+       SET updated_at = MAX(
+         ?2,
+         updated_at + 1,
+         COALESCE((SELECT MAX(seen_at) + 1 FROM challenge_players WHERE challenge_id = ?1), 1)
+       )
+       WHERE id = ?1`,
+    ).bind(challenge.id, now),
   ]);
   return { ok: true, id: challenge.id };
 }
@@ -233,7 +249,11 @@ export async function leaveChallenge(db: D1Database, userId: string, challengeId
 
 export async function markSeen(db: D1Database, userId: string, challengeId: string, now: number): Promise<void> {
   await db
-    .prepare("UPDATE challenge_players SET seen_at = ?3 WHERE challenge_id = ?1 AND user_id = ?2 AND left_at IS NULL")
+    .prepare(
+      `UPDATE challenge_players
+       SET seen_at = MAX(?3, (SELECT updated_at FROM challenges WHERE id = ?1))
+       WHERE challenge_id = ?1 AND user_id = ?2 AND left_at IS NULL`,
+    )
     .bind(challengeId, userId, now)
     .run();
 }
@@ -405,7 +425,20 @@ export async function recordEntry(
   const everyonePlayed = players.every((p) => entries.results.some((e) => e.user_id === p.user_id));
 
   await db
-    .prepare("UPDATE challenges SET updated_at = ?2, finished_at = CASE WHEN ?3 = 1 THEN ?2 ELSE finished_at END WHERE id = ?1")
+    .prepare(
+      `UPDATE challenges
+       SET updated_at = MAX(
+             ?2,
+             updated_at + 1,
+             COALESCE((SELECT MAX(seen_at) + 1 FROM challenge_players WHERE challenge_id = ?1), 1)
+           ),
+           finished_at = CASE WHEN ?3 = 1 THEN MAX(
+             ?2,
+             updated_at + 1,
+             COALESCE((SELECT MAX(seen_at) + 1 FROM challenge_players WHERE challenge_id = ?1), 1)
+           ) ELSE finished_at END
+       WHERE id = ?1`,
+    )
     .bind(challengeId, now, everyonePlayed ? 1 : 0)
     .run();
   await markSeen(db, player.id, challengeId, now);
@@ -433,7 +466,20 @@ export async function closeExpiredChallenges(db: D1Database, now: number): Promi
   const events: ChallengeEvent[] = [];
   for (const challenge of due.results) {
     const closed = await db
-      .prepare("UPDATE challenges SET finished_at = ?2, updated_at = ?2 WHERE id = ?1 AND finished_at IS NULL")
+      .prepare(
+        `UPDATE challenges
+         SET finished_at = MAX(
+               ?2,
+               updated_at + 1,
+               COALESCE((SELECT MAX(seen_at) + 1 FROM challenge_players WHERE challenge_id = ?1), 1)
+             ),
+             updated_at = MAX(
+               ?2,
+               updated_at + 1,
+               COALESCE((SELECT MAX(seen_at) + 1 FROM challenge_players WHERE challenge_id = ?1), 1)
+             )
+         WHERE id = ?1 AND finished_at IS NULL`,
+      )
       .bind(challenge.id, now)
       .run();
     if ((closed.meta?.changes ?? 0) === 0) {
