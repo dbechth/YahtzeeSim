@@ -127,20 +127,13 @@ window.yahtzeeSimPhysicalDice = (function () {
         return threshold;
     }
 
-    function componentsForMask(gray, threshold, light, margin) {
+    function componentsForMask(mask, gray, light, margin) {
         const roi = roiBounds();
         const left = Math.max(roi.left, margin);
         const top = Math.max(roi.top, margin);
         const right = Math.min(roi.right, width - margin);
         const bottom = Math.min(roi.bottom, height - margin);
-        let mask = new Uint8Array(gray.length);
         const visited = new Uint8Array(gray.length);
-        for (let y = top; y < bottom; y++) {
-            for (let x = left; x < right; x++) {
-                const index = y * width + x;
-                mask[index] = light ? (gray[index] >= threshold ? 1 : 0) : (gray[index] <= threshold ? 1 : 0);
-            }
-        }
 
         const mergeRadius = 3;
         for (let pass = 0; pass < mergeRadius; pass++) {
@@ -233,12 +226,33 @@ window.yahtzeeSimPhysicalDice = (function () {
                     fill,
                     aspect,
                     light,
-                    threshold
+                    threshold: 0
                 });
             }
         }
 
         return result;
+    }
+
+    function neutralLightMask(imageData, gray) {
+        const mask = new Uint8Array(gray.length);
+        const roi = roiBounds();
+        for (let y = roi.top; y < roi.bottom; y++) {
+            for (let x = roi.left; x < roi.right; x++) {
+                const index = y * width + x;
+                const pixel = index * 4;
+                const red = imageData[pixel];
+                const green = imageData[pixel + 1];
+                const blue = imageData[pixel + 2];
+                const maximum = Math.max(red, green, blue);
+                const minimum = Math.min(red, green, blue);
+                const chroma = (maximum - minimum) / Math.max(1, maximum);
+                const neutral = chroma <= 0.32;
+                const bright = gray[index] >= 92;
+                mask[index] = neutral && bright ? 1 : 0;
+            }
+        }
+        return mask;
     }
 
     function pipBlobs(gray, die) {
@@ -247,7 +261,7 @@ window.yahtzeeSimPhysicalDice = (function () {
         const innerX = die.x + borderX;
         const innerY = die.y + borderY;
         const innerRight = die.x + die.w - borderX;
-        const innerBottom = die.y + die.h - borderY;
+        const innerBottom = Math.round(die.y + Math.min(die.h - borderY, die.h * 0.72));
         if (innerRight <= innerX || innerBottom <= innerY) {
             return [];
         }
@@ -456,6 +470,13 @@ window.yahtzeeSimPhysicalDice = (function () {
             }
 
             const padding = Math.max(12, maxPipSpacing * 0.38);
+            const ySpan = maxY - minY;
+            const topFacePoints = points.filter(point =>
+                point.y <= minY + Math.max(18, ySpan * 0.66)
+            );
+            const value = topFacePoints.length >= 1 && topFacePoints.length <= 6
+                ? topFacePoints.length
+                : points.length;
             const x = Math.max(roi.left, Math.floor(minX - padding));
             const y = Math.max(roi.top, Math.floor(minY - padding));
             const w = Math.min(roi.right - x, Math.ceil(maxX - minX + padding * 2));
@@ -471,8 +492,8 @@ window.yahtzeeSimPhysicalDice = (function () {
                 fill: 0.72,
                 aspect: w / h,
                 light: true,
-                value: points.length,
-                confidence: points.length <= 6 ? 0.68 : 0,
+                value,
+                confidence: value <= 6 ? 0.68 : 0,
                 threshold: 55,
                 pipBased: true
             });
@@ -500,9 +521,7 @@ window.yahtzeeSimPhysicalDice = (function () {
             const overlapIndex = selected.findIndex(existing => overlapRatio(existing, candidate) > 0.16);
             if (overlapIndex >= 0) {
                 const existing = selected[overlapIndex];
-                if (existing.pipBased && !candidate.pipBased
-                    && existing.value === candidate.value
-                    && candidate.confidence >= 0.72) {
+                if (existing.pipBased && !candidate.pipBased) {
                     selected[overlapIndex] = candidate;
                 }
                 continue;
@@ -517,32 +536,63 @@ window.yahtzeeSimPhysicalDice = (function () {
             return [];
         }
 
-        let best = candidates
+        const ordered = candidates
             .slice()
-            .sort((a, b) => b.area - a.area)
-            .slice(0, 5);
-        for (const polarity of [true, false]) {
-            const group = candidates
-                .filter(item => item.light === polarity)
-                .sort((a, b) => b.area - a.area)
-                .slice(0, 5);
-            if (group.length === 5) {
-                const groupConfidence = group.reduce((sum, item) => sum + (item.confidence || 0), 0);
-                const bestConfidence = best.reduce((sum, item) => sum + (item.confidence || 0), 0);
-                if (groupConfidence > bestConfidence) {
-                    best = group;
+            .sort((a, b) => a.area - b.area);
+        let best = [];
+        let bestScore = -Infinity;
+        for (let start = 0; start <= ordered.length - 5; start++) {
+            for (let end = start + 4; end < ordered.length; end++) {
+                const candidatesInRange = ordered.slice(start, end + 1);
+                if (candidatesInRange.length > 8) {
+                    continue;
+                }
+
+                const groups = [
+                    candidatesInRange
+                        .slice()
+                        .sort((a, b) => b.confidence - a.confidence)
+                        .slice(0, 5),
+                    candidatesInRange
+                        .slice()
+                        .sort((a, b) => Number(Boolean(b.pipBased)) - Number(Boolean(a.pipBased)) || b.confidence - a.confidence)
+                        .slice(0, 5)
+                ];
+                for (const group of groups) {
+                    if (group.length !== 5) {
+                        continue;
+                    }
+
+                    const areas = group.map(item => item.area).sort((a, b) => a - b);
+                    const median = areas[2];
+                    if (areas[4] / Math.max(1, areas[0]) > 4.8) {
+                        continue;
+                    }
+
+                    const sizeConsistency = 1 - (
+                        group.reduce((sum, item) => sum + Math.abs(item.area - median) / median, 0) / group.length
+                    );
+                    const shapeConfidence = group.reduce((sum, item) => sum + (item.confidence || 0), 0) / group.length;
+                    const spread = group.reduce((sum, item, index) =>
+                        sum + group.slice(index + 1).reduce((inner, other) =>
+                            inner + Math.min(1, distance(item, other) / Math.max(width, height)), 0), 0);
+                    const score = (sizeConsistency * 1.8) + shapeConfidence + (spread * 0.2);
+                    if (score > bestScore) {
+                        bestScore = score;
+                        best = group;
+                    }
                 }
             }
         }
 
-        return best.length === 5 ? best : [];
+        return best;
     }
 
-    function findDice(gray) {
+    function findDice(gray, imageData) {
         const threshold = clamp(Math.max(otsu(gray), 150), 90, 210);
         const margin = 12;
-        const shapeCandidates = componentsForMask(gray, threshold, true, margin)
-            .concat(componentsForMask(gray, threshold, false, margin))
+        const lightMask = neutralLightMask(imageData, gray);
+        const shapeCandidates = componentsForMask(lightMask, gray, true, margin)
             .map(die => {
             const blobs = pipBlobs(gray, die);
             const shapeConfidence = clamp(1 - Math.abs(die.aspect - 1) * 0.58, 0, 1) * 0.45
@@ -554,7 +604,18 @@ window.yahtzeeSimPhysicalDice = (function () {
                 confidence: clamp(shapeConfidence + pipConfidence, 0, 1)
             };
         });
-        const raw = suppressDuplicateComponents(shapeCandidates.concat(globalPipCandidates(gray)));
+        const pipCandidates = globalPipCandidates(gray).filter(candidate => candidate.area >= 2400);
+        const raw = suppressDuplicateComponents(shapeCandidates.concat(pipCandidates)).map(die => {
+            if (!die.pipBased) {
+                return die;
+            }
+
+            const facePips = pipBlobs(gray, die);
+            if (facePips.length < 1 || facePips.length > 6) {
+                return die;
+            }
+            return { ...die, value: facePips.length };
+        });
         lastCandidates = raw;
         const readable = lastCandidates.filter(die => die.value >= 1 && die.value <= 6);
         const selected = chooseDice(readable);
@@ -795,7 +856,7 @@ window.yahtzeeSimPhysicalDice = (function () {
 
             previousGray = gray;
 
-            const found = findDice(gray);
+            const found = findDice(gray, image.data);
             lastCandidateCount = found.totalCandidates;
             lastDiceCount = found.dice.length;
             lastThreshold = found.threshold;
@@ -1242,7 +1303,8 @@ window.yahtzeeSimPhysicalDice = (function () {
                     h: Math.round(die.h),
                     area: Math.round(die.area),
                     value: die.value,
-                    confidence: Math.round(die.confidence * 100)
+                    confidence: Math.round(die.confidence * 100),
+                    pipBased: Boolean(die.pipBased)
                 }))
             };
         },
