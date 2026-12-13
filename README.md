@@ -53,6 +53,10 @@ Camera processing is performed with Canvas in the browser. Frames and images are
 mode also provides manual entry when camera permission or hardware is unavailable. The dice input mode is included in
 saved games and action exports so physical and virtual strategy can be compared.
 
+The camera panel shows the undistorted source view beside a detection-overlay view. It exposes camera selection and zoom,
+uses the browser track metadata when hardware zoom is available, and otherwise crops digitally. Detection is limited to
+the lower roll guide and resumes after the app or browser returns from the background.
+
 For sharing outside your local network, deploy `YahtzeeSim.Web` to a host like:
 
 - GitHub Pages

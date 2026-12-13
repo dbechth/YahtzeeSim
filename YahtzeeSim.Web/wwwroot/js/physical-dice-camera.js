@@ -1,11 +1,13 @@
 window.yahtzeeSimPhysicalDice = (function () {
     "use strict";
 
-    const width = 640;
-    const height = 360;
     const processInterval = 120;
     const stableFramesRequired = 5;
+    const maxProcessingDimension = 720;
+    const detectionRoi = { x: 0.07, y: 0.28, width: 0.86, height: 0.65 };
 
+    let width = 640;
+    let height = 360;
     let video = null;
     let canvas = null;
     let context = null;
@@ -26,9 +28,27 @@ window.yahtzeeSimPhysicalDice = (function () {
     let committedBoxes = [];
     let lastPublished = "";
     let lastPublishTime = 0;
+    let selectedDeviceId = "";
+    let digitalZoom = 1;
+    let maxZoom = 3;
+    let minZoom = 1;
+    let zoomStep = 0.1;
+    let hardwareZoom = false;
+    let recovering = false;
+    let lifecycleInstalled = false;
+    let lastCandidateCount = 0;
+    let lastDiceCount = 0;
+    let lastThreshold = 0;
+    let lastCandidates = [];
 
     const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
     const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
+    const roiBounds = () => ({
+        left: Math.floor(width * detectionRoi.x),
+        top: Math.floor(height * detectionRoi.y),
+        right: Math.ceil(width * (detectionRoi.x + detectionRoi.width)),
+        bottom: Math.ceil(height * (detectionRoi.y + detectionRoi.height))
+    });
 
     function emptyMessage(state, message, values, held, confidence) {
         return { state, values: values || [], held: held || [], confidence: confidence || [], message };
@@ -65,12 +85,16 @@ window.yahtzeeSimPhysicalDice = (function () {
     }
 
     function otsu(gray) {
+        const roi = roiBounds();
         const histogram = new Uint32Array(256);
-        for (let i = 0; i < gray.length; i++) {
-            histogram[gray[i]]++;
+        let total = 0;
+        for (let y = roi.top; y < roi.bottom; y++) {
+            for (let x = roi.left; x < roi.right; x++) {
+                histogram[gray[y * width + x]]++;
+                total++;
+            }
         }
 
-        let total = gray.length;
         let sum = 0;
         for (let i = 0; i < 256; i++) {
             sum += i * histogram[i];
@@ -101,23 +125,47 @@ window.yahtzeeSimPhysicalDice = (function () {
     }
 
     function componentsForMask(gray, threshold, light, margin) {
-        const mask = new Uint8Array(gray.length);
+        const roi = roiBounds();
+        const left = Math.max(roi.left, margin);
+        const top = Math.max(roi.top, margin);
+        const right = Math.min(roi.right, width - margin);
+        const bottom = Math.min(roi.bottom, height - margin);
+        let mask = new Uint8Array(gray.length);
         const visited = new Uint8Array(gray.length);
-        for (let y = margin; y < height - margin; y++) {
-            for (let x = margin; x < width - margin; x++) {
+        for (let y = top; y < bottom; y++) {
+            for (let x = left; x < right; x++) {
                 const index = y * width + x;
                 mask[index] = light ? (gray[index] >= threshold ? 1 : 0) : (gray[index] <= threshold ? 1 : 0);
             }
         }
 
+        const mergeRadius = 3;
+        for (let pass = 0; pass < mergeRadius; pass++) {
+            const expanded = new Uint8Array(gray.length);
+            for (let y = top; y < bottom; y++) {
+                for (let x = left; x < right; x++) {
+                    const index = y * width + x;
+                    if (!mask[index]) {
+                        continue;
+                    }
+                    for (let offsetY = -1; offsetY <= 1; offsetY++) {
+                        for (let offsetX = -1; offsetX <= 1; offsetX++) {
+                            expanded[index + (offsetY * width) + offsetX] = 1;
+                        }
+                    }
+                }
+            }
+            mask = expanded;
+        }
+
         const queue = new Int32Array(gray.length);
         const result = [];
-        const frameArea = width * height;
-        const minArea = Math.max(55, Math.round(frameArea * 0.00024));
-        const maxArea = Math.round(frameArea * 0.035);
+        const frameArea = (right - left) * (bottom - top);
+        const minArea = Math.max(80, Math.round(frameArea * 0.0015));
+        const maxArea = Math.round(frameArea * 0.045);
 
-        for (let y = margin; y < height - margin; y++) {
-            for (let x = margin; x < width - margin; x++) {
+        for (let y = top; y < bottom; y++) {
+            for (let x = left; x < right; x++) {
                 const start = y * width + x;
                 if (!mask[start] || visited[start]) {
                     continue;
@@ -144,10 +192,10 @@ window.yahtzeeSimPhysicalDice = (function () {
                     maxY = Math.max(maxY, cy);
 
                     const neighbors = [
-                        cx > margin ? current - 1 : -1,
-                        cx < width - margin - 1 ? current + 1 : -1,
-                        cy > margin ? current - width : -1,
-                        cy < height - margin - 1 ? current + width : -1
+                        cx > left ? current - 1 : -1,
+                        cx < right - 1 ? current + 1 : -1,
+                        cy > top ? current - width : -1,
+                        cy < bottom - 1 ? current + width : -1
                     ];
                     for (const neighbor of neighbors) {
                         if (neighbor >= 0 && mask[neighbor] && !visited[neighbor]) {
@@ -165,8 +213,9 @@ window.yahtzeeSimPhysicalDice = (function () {
                 const boxHeight = maxY - minY + 1;
                 const aspect = boxWidth / boxHeight;
                 const fill = area / (boxWidth * boxHeight);
-                if (boxWidth < 12 || boxHeight < 12 || boxWidth > 105 || boxHeight > 105
-                    || aspect < 0.56 || aspect > 1.78 || fill < 0.31) {
+                const maxDieSide = Math.max(80, Math.round(Math.min(width, height) * 0.24));
+                if (boxWidth < 14 || boxHeight < 12 || boxWidth > maxDieSide || boxHeight > maxDieSide
+                    || aspect < 0.48 || aspect > 1.95 || fill < 0.24) {
                     continue;
                 }
 
@@ -226,8 +275,8 @@ window.yahtzeeSimPhysicalDice = (function () {
         const queue = new Int32Array(innerLength);
         const blobs = [];
         const innerArea = innerLength;
-        const minArea = Math.max(2, Math.round(innerArea * 0.0025));
-        const maxArea = Math.round(innerArea * 0.075);
+        const minArea = Math.max(1, Math.round(innerArea * 0.0018));
+        const maxArea = Math.round(innerArea * 0.12);
 
         for (let localY = 0; localY < innerHeight; localY++) {
             for (let localX = 0; localX < innerWidth; localX++) {
@@ -273,7 +322,7 @@ window.yahtzeeSimPhysicalDice = (function () {
                 const bw = maxX - minX + 1;
                 const bh = maxY - minY + 1;
                 const aspect = bw / bh;
-                if (area >= minArea && area <= maxArea && aspect > 0.45 && aspect < 2.2) {
+                if (area >= minArea && area <= maxArea && aspect > 0.4 && aspect < 2.6) {
                     blobs.push({ x: (minX + maxX) / 2, y: (minY + maxY) / 2, area });
                 }
             }
@@ -285,72 +334,235 @@ window.yahtzeeSimPhysicalDice = (function () {
         return blobs;
     }
 
+    function globalPipCandidates(gray) {
+        const roi = roiBounds();
+        const mask = new Uint8Array(gray.length);
+        const visited = new Uint8Array(gray.length);
+        for (let y = roi.top; y < roi.bottom; y++) {
+            for (let x = roi.left; x < roi.right; x++) {
+                const index = y * width + x;
+                mask[index] = gray[index] <= 55 ? 1 : 0;
+            }
+        }
+
+        const queue = new Int32Array(gray.length);
+        const blobs = [];
+        const minArea = 4;
+        const maxArea = Math.max(100, Math.round(Math.min(width, height) * 0.24));
+        for (let y = roi.top; y < roi.bottom; y++) {
+            for (let x = roi.left; x < roi.right; x++) {
+                const start = y * width + x;
+                if (!mask[start] || visited[start]) {
+                    continue;
+                }
+
+                let head = 0;
+                let tail = 0;
+                queue[tail++] = start;
+                visited[start] = 1;
+                let minX = x;
+                let maxX = x;
+                let minY = y;
+                let maxY = y;
+                let area = 0;
+                while (head < tail) {
+                    const current = queue[head++];
+                    const cy = Math.floor(current / width);
+                    const cx = current - cy * width;
+                    area++;
+                    minX = Math.min(minX, cx);
+                    maxX = Math.max(maxX, cx);
+                    minY = Math.min(minY, cy);
+                    maxY = Math.max(maxY, cy);
+                    const neighbors = [
+                        cx > roi.left ? current - 1 : -1,
+                        cx < roi.right - 1 ? current + 1 : -1,
+                        cy > roi.top ? current - width : -1,
+                        cy < roi.bottom - 1 ? current + width : -1
+                    ];
+                    for (const neighbor of neighbors) {
+                        if (neighbor >= 0 && mask[neighbor] && !visited[neighbor]) {
+                            visited[neighbor] = 1;
+                            queue[tail++] = neighbor;
+                        }
+                    }
+                }
+
+                const bw = maxX - minX + 1;
+                const bh = maxY - minY + 1;
+                const aspect = bw / bh;
+                const fill = area / (bw * bh);
+                if (area >= minArea && area <= maxArea
+                    && bw >= 3 && bh >= 3 && bw <= 24 && bh <= 24
+                    && aspect > 0.45 && aspect < 2.2
+                    && fill > 0.28) {
+                    blobs.push({ x: (minX + maxX) / 2, y: (minY + maxY) / 2, area });
+                }
+            }
+        }
+
+        const maxPipSpacing = clamp(Math.min(width, height) * 0.1, 34, 58);
+        const maxGroupSpan = maxPipSpacing * 0.95;
+        const used = new Uint8Array(blobs.length);
+        const candidates = [];
+        for (let seed = 0; seed < blobs.length; seed++) {
+            if (used[seed]) {
+                continue;
+            }
+
+            const group = [seed];
+            used[seed] = 1;
+            let changed = true;
+            while (changed && group.length < 6) {
+                changed = false;
+                let best = -1;
+                let bestDistance = Infinity;
+                for (let candidate = 0; candidate < blobs.length; candidate++) {
+                    if (used[candidate]) {
+                        continue;
+                    }
+                    const prospective = group.concat(candidate).map(index => blobs[index]);
+                    const span = Math.max(
+                        Math.max(...prospective.map(point => point.x)) - Math.min(...prospective.map(point => point.x)),
+                        Math.max(...prospective.map(point => point.y)) - Math.min(...prospective.map(point => point.y))
+                    );
+                    if (span > maxGroupSpan) {
+                        continue;
+                    }
+                    const nearest = Math.min(...group.map(index => distance(blobs[index], blobs[candidate])));
+                    if (nearest <= maxPipSpacing && nearest < bestDistance) {
+                        best = candidate;
+                        bestDistance = nearest;
+                    }
+                }
+                if (best >= 0) {
+                    used[best] = 1;
+                    group.push(best);
+                    changed = true;
+                }
+            }
+
+            const points = group.map(index => blobs[index]);
+            const minX = Math.min(...points.map(point => point.x));
+            const maxX = Math.max(...points.map(point => point.x));
+            const minY = Math.min(...points.map(point => point.y));
+            const maxY = Math.max(...points.map(point => point.y));
+            const span = Math.max(maxX - minX, maxY - minY);
+            if (span > maxGroupSpan) {
+                continue;
+            }
+
+            const padding = Math.max(12, maxPipSpacing * 0.38);
+            const x = Math.max(roi.left, Math.floor(minX - padding));
+            const y = Math.max(roi.top, Math.floor(minY - padding));
+            const w = Math.min(roi.right - x, Math.ceil(maxX - minX + padding * 2));
+            const h = Math.min(roi.bottom - y, Math.ceil(maxY - minY + padding * 2));
+            candidates.push({
+                x,
+                y,
+                w,
+                h,
+                cx: x + (w / 2),
+                cy: y + (h / 2),
+                area: Math.max(1, w * h),
+                fill: 0.72,
+                aspect: w / h,
+                light: true,
+                value: points.length,
+                confidence: points.length <= 6 ? 0.68 : 0,
+                threshold: 55,
+                pipBased: true
+            });
+        }
+        return candidates;
+    }
+
+    function overlapRatio(first, second) {
+        const left = Math.max(first.x, second.x);
+        const top = Math.max(first.y, second.y);
+        const right = Math.min(first.x + first.w, second.x + second.w);
+        const bottom = Math.min(first.y + first.h, second.y + second.h);
+        if (right <= left || bottom <= top) {
+            return 0;
+        }
+        const overlap = (right - left) * (bottom - top);
+        return overlap / Math.min(first.w * first.h, second.w * second.h);
+    }
+
+    function suppressDuplicateComponents(candidates) {
+        const selected = [];
+        for (const candidate of candidates
+            .slice()
+            .sort((a, b) => Number(Boolean(b.pipBased)) - Number(Boolean(a.pipBased)) || b.area - a.area)) {
+            const overlapIndex = selected.findIndex(existing => overlapRatio(existing, candidate) > 0.16);
+            if (overlapIndex >= 0) {
+                const existing = selected[overlapIndex];
+                if (existing.pipBased && !candidate.pipBased
+                    && existing.value === candidate.value
+                    && candidate.confidence >= 0.72) {
+                    selected[overlapIndex] = candidate;
+                }
+                continue;
+            }
+            selected.push(candidate);
+        }
+        return selected;
+    }
+
     function chooseDice(candidates) {
         if (candidates.length < 5) {
             return [];
         }
 
-        const sorted = candidates.slice().sort((a, b) => a.area - b.area);
-        let best = [];
-        let bestScore = -Infinity;
-        for (let start = 0; start <= sorted.length - 5; start++) {
-            for (const polarity of [true, false]) {
-                const group = sorted.slice(start, start + 5).filter(item => item.light === polarity);
-                if (group.length !== 5) {
-                    continue;
-                }
-
-                const areas = group.map(item => item.area).sort((a, b) => a - b);
-                const median = areas[2];
-                if (areas[4] / areas[0] > 2.5) {
-                    continue;
-                }
-
-                const sizeScore = 1 - group.reduce((sum, item) => sum + Math.abs(item.area - median) / median, 0) / 5;
-                const shapeScore = group.reduce((sum, item) =>
-                    sum + clamp(1 - Math.abs(item.aspect - 1) * 0.65, 0, 1) + clamp(item.fill, 0, 1), 0) / 10;
-                const score = sizeScore + shapeScore;
-                if (score > bestScore) {
-                    bestScore = score;
+        let best = candidates
+            .slice()
+            .sort((a, b) => b.area - a.area)
+            .slice(0, 5);
+        for (const polarity of [true, false]) {
+            const group = candidates
+                .filter(item => item.light === polarity)
+                .sort((a, b) => b.area - a.area)
+                .slice(0, 5);
+            if (group.length === 5) {
+                const groupConfidence = group.reduce((sum, item) => sum + (item.confidence || 0), 0);
+                const bestConfidence = best.reduce((sum, item) => sum + (item.confidence || 0), 0);
+                if (groupConfidence > bestConfidence) {
                     best = group;
                 }
             }
         }
 
-        if (best.length !== 5) {
-            const byPolarity = [candidates.filter(c => c.light), candidates.filter(c => !c.light)];
-            best = byPolarity.filter(group => group.length >= 5).sort((a, b) => b.length - a.length)[0] || [];
-            if (best.length > 5) {
-                best.sort((a, b) => b.area - a.area);
-                best = best.slice(0, 5);
-            }
-        }
-        return best;
+        return best.length === 5 ? best : [];
     }
 
     function findDice(gray) {
-        const threshold = otsu(gray);
+        const threshold = clamp(Math.max(otsu(gray), 150), 90, 210);
         const margin = 12;
-        const raw = componentsForMask(gray, threshold, true, margin)
-            .concat(componentsForMask(gray, threshold, false, margin));
-        const selected = chooseDice(raw);
+        const shapeCandidates = componentsForMask(gray, threshold, true, margin)
+            .concat(componentsForMask(gray, threshold, false, margin))
+            .map(die => {
+            const blobs = pipBlobs(gray, die);
+            const shapeConfidence = clamp(1 - Math.abs(die.aspect - 1) * 0.58, 0, 1) * 0.45
+                + clamp((die.fill - 0.3) / 0.6, 0, 1) * 0.25;
+            const pipConfidence = blobs.length >= 1 && blobs.length <= 6 ? 0.3 : 0;
+            return {
+                ...die,
+                value: blobs.length >= 1 && blobs.length <= 6 ? blobs.length : 0,
+                confidence: clamp(shapeConfidence + pipConfidence, 0, 1)
+            };
+        });
+        const raw = suppressDuplicateComponents(shapeCandidates.concat(globalPipCandidates(gray)));
+        lastCandidates = raw;
+        const readable = lastCandidates.filter(die => die.value >= 1 && die.value <= 6);
+        const selected = chooseDice(readable);
         if (selected.length !== 5) {
-            return { dice: [], totalCandidates: raw.length };
+            return { dice: [], totalCandidates: raw.length, threshold };
         }
 
         return {
-            dice: selected.map(die => {
-                const blobs = pipBlobs(gray, die);
-                const shapeConfidence = clamp(1 - Math.abs(die.aspect - 1) * 0.58, 0, 1) * 0.45
-                    + clamp((die.fill - 0.3) / 0.6, 0, 1) * 0.25;
-                const pipConfidence = blobs.length >= 1 && blobs.length <= 6 ? 0.3 : 0;
-                return {
-                    ...die,
-                    value: blobs.length >= 1 && blobs.length <= 6 ? blobs.length : 0,
-                    confidence: clamp(shapeConfidence + pipConfidence, 0, 1)
-                };
-            }),
-            totalCandidates: raw.length
+            dice: selected,
+            totalCandidates: raw.length,
+            threshold
         };
     }
 
@@ -457,10 +669,11 @@ window.yahtzeeSimPhysicalDice = (function () {
     }
 
     function drawOverlay(dice) {
+        const roi = roiBounds();
         context.strokeStyle = "rgba(255, 255, 255, 0.5)";
         context.lineWidth = 2;
         context.setLineDash([8, 8]);
-        context.strokeRect(width * 0.08, height * 0.08, width * 0.84, height * 0.84);
+        context.strokeRect(roi.left, roi.top, roi.right - roi.left, roi.bottom - roi.top);
         context.setLineDash([]);
 
         for (const die of dice) {
@@ -476,13 +689,51 @@ window.yahtzeeSimPhysicalDice = (function () {
         }
     }
 
+    function updateFrameDimensions() {
+        if (!video || !canvas || !video.videoWidth || !video.videoHeight) {
+            return false;
+        }
+
+        const scale = Math.min(1, maxProcessingDimension / Math.max(video.videoWidth, video.videoHeight));
+        width = Math.max(320, Math.round(video.videoWidth * scale));
+        height = Math.max(320, Math.round(video.videoHeight * scale));
+        if (canvas.width !== width || canvas.height !== height) {
+            canvas.width = width;
+            canvas.height = height;
+            previousGray = null;
+            stableCandidate = null;
+            stableFrames = 0;
+        }
+        return true;
+    }
+
+    function drawVideoFrame() {
+        updateFrameDimensions();
+        const cropZoom = hardwareZoom ? 1 : digitalZoom;
+        const sourceWidth = video.videoWidth / cropZoom;
+        const sourceHeight = video.videoHeight / cropZoom;
+        const sourceX = (video.videoWidth - sourceWidth) / 2;
+        const sourceY = (video.videoHeight - sourceHeight) / 2;
+        context.drawImage(
+            video,
+            sourceX,
+            sourceY,
+            sourceWidth,
+            sourceHeight,
+            0,
+            0,
+            width,
+            height
+        );
+    }
+
     async function process() {
         if (processing || paused || !video || video.readyState < 2) {
             return;
         }
         processing = true;
         try {
-            context.drawImage(video, 0, 0, width, height);
+            drawVideoFrame();
             const image = context.getImageData(0, 0, width, height);
             const gray = new Uint8ClampedArray(width * height);
             for (let pixel = 0, i = 0; pixel < gray.length; pixel++, i += 4) {
@@ -493,6 +744,7 @@ window.yahtzeeSimPhysicalDice = (function () {
                 );
             }
 
+            const hadPreviousFrame = previousGray !== null;
             let movingPixels = 0;
             if (previousGray) {
                 for (let i = 0; i < gray.length; i++) {
@@ -502,7 +754,7 @@ window.yahtzeeSimPhysicalDice = (function () {
                 }
             }
             previousGray = gray;
-            const motion = previousGray ? movingPixels / gray.length : 0;
+            const motion = hadPreviousFrame ? movingPixels / gray.length : 0;
             if (motion > 0.026 && !reframePending) {
                 requireMotion = false;
                 if (!pending) {
@@ -511,6 +763,9 @@ window.yahtzeeSimPhysicalDice = (function () {
             }
 
             const found = findDice(gray);
+            lastCandidateCount = found.totalCandidates;
+            lastDiceCount = found.dice.length;
+            lastThreshold = found.threshold;
             drawOverlay(found.dice);
             if (found.dice.length !== 5) {
                 stableFrames = 0;
@@ -590,40 +845,235 @@ window.yahtzeeSimPhysicalDice = (function () {
         }
     }
 
-    function startLoop() {
-        if (timer) {
-            clearInterval(timer);
-        }
-        timer = setInterval(process, processInterval);
-    }
-
-    function stop() {
+    function stopLoop() {
         if (timer) {
             clearInterval(timer);
             timer = 0;
         }
+    }
+
+    function startLoop() {
+        stopLoop();
+        if (document.visibilityState === "visible" && stream && !paused) {
+            timer = setInterval(process, processInterval);
+        }
+    }
+
+    async function cameraConfiguration(message) {
+        const track = stream && stream.getVideoTracks()[0];
+        const capabilities = track && track.getCapabilities ? track.getCapabilities() : {};
+        const settings = track && track.getSettings ? track.getSettings() : {};
+        const devices = await navigator.mediaDevices.enumerateDevices();
+        hardwareZoom = Boolean(capabilities.zoom);
+        if (hardwareZoom) {
+            minZoom = Number(capabilities.zoom.min ?? 1);
+            maxZoom = Math.max(minZoom, Number(capabilities.zoom.max ?? minZoom));
+            zoomStep = Number(capabilities.zoom.step || 0.1);
+            digitalZoom = clamp(digitalZoom, minZoom, maxZoom);
+        } else {
+            minZoom = 1;
+            maxZoom = 3;
+            zoomStep = 0.1;
+            digitalZoom = clamp(digitalZoom, minZoom, maxZoom);
+        }
+
+        selectedDeviceId = settings.deviceId || selectedDeviceId;
+        const cameraDevices = devices
+            .filter(device => device.kind === "videoinput")
+            .map((device, index) => ({
+                id: device.deviceId,
+                label: device.label || `Camera ${index + 1}`
+            }));
+        updateFrameDimensions();
+        return {
+            message,
+            devices: cameraDevices,
+            selectedDeviceId,
+            zoom: digitalZoom,
+            minZoom,
+            maxZoom,
+            zoomStep,
+            hardwareZoom,
+            width: video ? video.videoWidth : width,
+            height: video ? video.videoHeight : height,
+            facingMode: settings.facingMode || "camera"
+        };
+    }
+
+    function cameraConstraints() {
+        const video = {
+            facingMode: { ideal: "environment" },
+            width: { ideal: 1280 },
+            height: { ideal: 1920 }
+        };
+        if (selectedDeviceId) {
+            video.deviceId = { exact: selectedDeviceId };
+            delete video.facingMode;
+        }
+        return { audio: false, video };
+    }
+
+    async function acquireStream() {
+        stream = await navigator.mediaDevices.getUserMedia(cameraConstraints());
+        video.srcObject = stream;
+        await video.play();
+        for (const track of stream.getVideoTracks()) {
+            track.addEventListener("ended", onTrackLost);
+            track.addEventListener("mute", onTrackMuted);
+            track.addEventListener("unmute", onTrackRestored);
+        }
+        await new Promise(resolve => {
+            if (video.readyState >= 1 && video.videoWidth) {
+                resolve();
+            } else {
+                video.addEventListener("loadedmetadata", resolve, { once: true });
+            }
+        });
+        updateFrameDimensions();
+    }
+
+    function releaseStream() {
         if (stream) {
             for (const track of stream.getTracks()) {
+                track.removeEventListener("ended", onTrackLost);
+                track.removeEventListener("mute", onTrackMuted);
+                track.removeEventListener("unmute", onTrackRestored);
                 track.stop();
             }
         }
         if (video) {
             video.srcObject = null;
         }
+        stream = null;
+        previousGray = null;
+    }
+
+    async function recoverCamera(reason) {
+        if (recovering || paused || document.visibilityState !== "visible" || !video || !canvas || !listener) {
+            return;
+        }
+
+        recovering = true;
+        try {
+            const live = stream
+                && video.readyState >= 2
+                && stream.getVideoTracks().some(track => track.readyState === "live" && !track.muted);
+            if (!live) {
+                releaseStream();
+                await acquireStream();
+            } else {
+                await video.play();
+            }
+            updateFrameDimensions();
+            previousGray = null;
+            stableCandidate = null;
+            stableFrames = 0;
+            startLoop();
+            await publish("ready", `${reason}. Camera preview resumed.`, null, true);
+        } catch (error) {
+            await publish("error", "Camera access was interrupted. Tap Reframe camera or enable the camera again.", null, true);
+        } finally {
+            recovering = false;
+        }
+    }
+
+    function onVisibilityChange() {
+        if (document.visibilityState === "hidden") {
+            stopLoop();
+            return;
+        }
+        void recoverCamera("Returned to the game");
+    }
+
+    function onPageShow() {
+        if (document.visibilityState === "visible") {
+            void recoverCamera("Page restored");
+        }
+    }
+
+    function onTrackLost() {
+        stopLoop();
+        void recoverCamera("Camera connection changed");
+    }
+
+    function onTrackMuted() {
+        stopLoop();
+        if (document.visibilityState === "visible") {
+            void publish("moving", "Camera image paused by the device. Waiting for the preview to resume.", null, true);
+        }
+    }
+
+    function onTrackRestored() {
+        void recoverCamera("Camera preview restored");
+    }
+
+    function installLifecycle() {
+        if (lifecycleInstalled) {
+            return;
+        }
+        document.addEventListener("visibilitychange", onVisibilityChange);
+        window.addEventListener("pageshow", onPageShow);
+        window.addEventListener("focus", onPageShow);
+        lifecycleInstalled = true;
+    }
+
+    function removeLifecycle() {
+        if (!lifecycleInstalled) {
+            return;
+        }
+        document.removeEventListener("visibilitychange", onVisibilityChange);
+        window.removeEventListener("pageshow", onPageShow);
+        window.removeEventListener("focus", onPageShow);
+        lifecycleInstalled = false;
+    }
+
+    function stop() {
+        stopLoop();
+        removeLifecycle();
+        releaseStream();
+        if (video) {
+            video.style.transform = "";
+        }
         video = null;
         canvas = null;
         context = null;
-        stream = null;
         listener = null;
         pending = false;
     }
 
+    async function setZoom(value) {
+        const next = clamp(Number(value) || 1, minZoom, maxZoom);
+        digitalZoom = next;
+        const track = stream && stream.getVideoTracks()[0];
+        if (hardwareZoom && track && track.applyConstraints) {
+            await track.applyConstraints({ advanced: [{ zoom: next }] });
+            video.style.transform = "";
+        } else {
+            video.style.transform = `scale(${next})`;
+        }
+        previousGray = null;
+        stableCandidate = null;
+        stableFrames = 0;
+        requireMotion = true;
+        return cameraConfiguration("Zoom updated. Keep the dice inside the detection guide.");
+    }
+
     return {
-        start: async function (videoElement, canvasElement, dotNetListener, currentRoll, values) {
+        start: async function (
+            videoElement,
+            canvasElement,
+            dotNetListener,
+            currentRoll,
+            values,
+            deviceId,
+            zoom
+        ) {
             stop();
             video = videoElement;
             canvas = canvasElement;
             listener = dotNetListener;
+            selectedDeviceId = deviceId || "";
+            digitalZoom = Number(zoom) || 1;
             rollCount = currentRoll || 0;
             engineValues = Array.isArray(values) ? values.slice() : [0, 0, 0, 0, 0];
             committedBoxes = [];
@@ -635,8 +1085,6 @@ window.yahtzeeSimPhysicalDice = (function () {
             stableFrames = 0;
             requireMotion = true;
             reframePending = false;
-            canvas.width = width;
-            canvas.height = height;
             context = canvas.getContext("2d", { willReadFrequently: true });
             if (!context) {
                 throw new Error("This browser cannot provide a camera analysis canvas.");
@@ -645,18 +1093,14 @@ window.yahtzeeSimPhysicalDice = (function () {
                 throw new Error("Camera access is not available in this browser or context.");
             }
 
-            stream = await navigator.mediaDevices.getUserMedia({
-                audio: false,
-                video: {
-                    facingMode: { ideal: "environment" },
-                    width: { ideal: 1280 },
-                    height: { ideal: 720 }
-                }
-            });
-            video.srcObject = stream;
-            await video.play();
+            await acquireStream();
+            installLifecycle();
+            const initialConfiguration = await cameraConfiguration("");
+            await setZoom(initialConfiguration.zoom);
             startLoop();
-            return "Frame all five dice. Processing is local; leave dice still for about a second after each roll.";
+            return cameraConfiguration(
+                "Keep the five dice inside the dashed lower guide, then roll and let the table settle."
+            );
         },
         stop,
         reframe: function () {
@@ -666,6 +1110,9 @@ window.yahtzeeSimPhysicalDice = (function () {
             pending = false;
             reframePending = rollCount > 0;
             paused = false;
+            requireMotion = rollCount > 0;
+            startLoop();
+            void recoverCamera("Camera reframed");
             return reframePending
                 ? "Hold the camera steady with the current five dice visible. This updates positions without counting a roll."
                 : "Hold the camera steady, then roll the five dice.";
@@ -684,13 +1131,25 @@ window.yahtzeeSimPhysicalDice = (function () {
         },
         setPaused: function (value) {
             paused = Boolean(value);
-            if (!paused) {
+            if (paused) {
+                stopLoop();
+            } else {
                 previousGray = null;
                 stableFrames = 0;
+                startLoop();
+                void recoverCamera("Detection resumed");
             }
         },
+        setZoom,
         diagnostics: function () {
             return {
+                width,
+                height,
+                sourceWidth: video ? video.videoWidth : 0,
+                sourceHeight: video ? video.videoHeight : 0,
+                selectedDeviceId,
+                zoom: digitalZoom,
+                hardwareZoom,
                 rollCount,
                 pending,
                 requireMotion,
@@ -703,7 +1162,19 @@ window.yahtzeeSimPhysicalDice = (function () {
                     held: box.held
                 })),
                 engineValues,
-                stableFrames
+                stableFrames,
+                lastCandidateCount,
+                lastDiceCount,
+                lastThreshold,
+                lastCandidates: lastCandidates.map(die => ({
+                    x: Math.round(die.x),
+                    y: Math.round(die.y),
+                    w: Math.round(die.w),
+                    h: Math.round(die.h),
+                    area: Math.round(die.area),
+                    value: die.value,
+                    confidence: Math.round(die.confidence * 100)
+                }))
             };
         },
         setTurnState: function (currentRoll, values) {
